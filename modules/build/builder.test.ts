@@ -9,7 +9,7 @@ import type { RoleId } from './roles.ts';
 import { parseVerdict } from './evaluate.ts';
 import { reduce, validateAgentEvent, type BuildState } from './progress.ts';
 
-const CLIENT = join(process.cwd(), 'resources', 'bin', 'hackmac-build-client.cjs');
+const CLI = join(process.cwd(), 'resources', 'bin', 'hackmac-build');
 const STUB = join(process.cwd(), 'resources', 'bin', 'hackmac-popup-stub');
 let tmp: string;
 let work: string;
@@ -27,7 +27,7 @@ let endResolve: (v: { o: PipelineOutcome; text: string }) => void;
 /** 에이전트가 하는 것과 똑같이 CLI를 부른다 */
 const cli = (...args: string[]): Promise<{ code: number | null; out: string }> =>
   new Promise((resolve) => {
-    const c = spawn(process.execPath, [CLIENT, ...args], { env: { ...process.env, HACKMAC_BUILD_DIR: join(work, '.hackmac') } });
+    const c = spawn(CLI, args, { env: { ...process.env, HACKMAC_BUILD_DIR: join(work, '.hackmac') } });
     let out = '';
     c.stdout.on('data', (b) => (out += b));
     c.stderr.on('data', (b) => (out += b));

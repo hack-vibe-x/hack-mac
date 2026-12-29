@@ -11,8 +11,8 @@
 #
 # set은 늘 전체를 바꾼다. 메뉴를 빼고 부르면 메뉴도 비워진다.
 # 종료 코드: 0 반영됨 · 1 HackMac이 거절함 · 2 잘못 부름
-if [[ -z "$HACKMAC_ELECTRON_BIN" || -z "$HACKMAC_APP_TOKEN" || -z "$HACKMAC_TRAY_CLIENT_JS" ]]; then
+if [[ -z "$HACKMAC_POPUP_SOCK" || -z "$HACKMAC_APP_TOKEN" ]]; then
   echo "hackmac-tray: manifest의 capabilities에 tray를 적은, 켜져 있는 앱의 스크립트에서만 쓸 수 있어요" >&2
   exit 2
 fi
-exec env ELECTRON_RUN_AS_NODE=1 "$HACKMAC_ELECTRON_BIN" "$HACKMAC_TRAY_CLIENT_JS" "$@"
+exec "${0:A:h}/hackmac-cli" tray "$@"

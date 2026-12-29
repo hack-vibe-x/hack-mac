@@ -26,7 +26,7 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 // 이 변수들이 자식 CLI에 닿으면 구독이 아니라 종량제 API로 조용히 과금된다. 늘 뗀다.
 const API_KEY_VARS = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY']);
 // HackMac을 Claude Code 세션이나 VS Code 터미널에서 켜면 그 세션의 표지가 따라 들어가 자식이 그 세션의 하위로 기록된다.
-// ELECTRON_RUN_AS_NODE도 뗀다: 자식이 Electron 바이너리를 부르면(팝업 클라이언트 등) 엉뚱하게 Node로 뜬다.
+// ELECTRON_RUN_AS_NODE도 뗀다: 자식이 Electron 바이너리를 부르면 엉뚱하게 Node로 뜬다.
 const SESSION_MARKER = /^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_AGENT_SDK_|CLAUDE_PID$|CLAUDE_EFFORT$|VSCODE_|ELECTRON_RUN_AS_NODE$)/;
 
 export const cleanEnv = (extra: Record<string, string> = {}, base: NodeJS.ProcessEnv = process.env): Record<string, string> => {

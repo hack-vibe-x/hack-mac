@@ -1,7 +1,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import { requestPopup } from './popupWindow';
-import { popupClientJsPath, popupSocketPath, popupWrapperPath, trayClientJsPath, trayWrapperPath } from './paths';
+import { nativeCliPath, popupSocketPath, popupWrapperPath, trayWrapperPath } from './paths';
 import { appLog, describeError } from './log';
 import type { PopupRequest, PopupResult } from '../shared/types';
 import type { TrayHub, TrayReply } from '../modules/tray/tray';
@@ -13,12 +13,11 @@ import type { TrayHub, TrayReply } from '../modules/tray/tray';
  * 방법이 없으니, 이 로컬 유닉스 소켓이 그 다리 역할을 한다:
  *
  *   스크립트 → resources/bin/hackmac-popup (zsh) →
- *   hackmac-popup-client.cjs (ELECTRON_RUN_AS_NODE=1로 실행되는 Node) →
+ *   hackmac-cli (resources/native/hackmac-cli.swift) →
  *   이 소켓 → popupWindow.ts가 실제 창을 띄우고 기다림 → 결과를 소켓으로 회신
  *
  * 요청/응답 둘 다 JSON 한 줄(개행으로 끝)이라 셸에서 직접 문자열을
- * 이어붙여 이스케이프할 필요가 없다 — 그 부분은 전부 Node 클라이언트가
- * JSON.stringify/parse로 처리한다.
+ * 이어붙여 이스케이프할 필요가 없다 — 그 부분은 전부 hackmac-cli가 처리한다.
  */
 let server: net.Server | null = null;
 /** 같은 소켓으로 메뉴바 요청(`kind: "tray"`, resources/bin/hackmac-tray)도 받는다 */
@@ -35,9 +34,8 @@ function chmodExecutable(filePath: string): void {
 export function startPopupServer(trayHub: TrayHub): void {
   trays = trayHub;
   chmodExecutable(trayWrapperPath());
-  chmodExecutable(trayClientJsPath());
   chmodExecutable(popupWrapperPath());
-  chmodExecutable(popupClientJsPath());
+  chmodExecutable(nativeCliPath());
 
   const sockPath = popupSocketPath();
   try {

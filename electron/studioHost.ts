@@ -34,7 +34,7 @@ import { ThreadStore, type ThreadMeta } from '../modules/thread/thread';
 import { CAPABILITIES } from './platformHost';
 import type { AccountsView, AccountView, RecipeView, ThreadView, VendorView } from '../shared/studio';
 import { appLog, describeError } from './log';
-import { agentDocs, buildClientJsPath, buildWrapperPath, popupStubPath, trayStubPath } from './paths';
+import { agentDocs, buildWrapperPath, nativeCliPath, popupStubPath, trayStubPath } from './paths';
 
 const VENDOR_NAME: Record<Vendor, string> = { claude: 'Claude', codex: 'Codex' };
 
@@ -151,14 +151,12 @@ export function startStudio(platform: Platform): StudioHandle {
   };
 
   // ── 제작(4단계) ──────────────────────────────
-  for (const f of [buildWrapperPath(), buildClientJsPath(), popupStubPath(), trayStubPath()]) {
+  for (const f of [buildWrapperPath(), nativeCliPath(), popupStubPath(), trayStubPath()]) {
     try { chmodSync(f, 0o755); } catch (err) { appLog.warn('studio', `실행 권한 설정 실패: ${f} — ${describeError(err)}`); }
   }
   const docs = agentDocs();
   const agentPaths: AgentPaths = {
     buildWrapper: buildWrapperPath(),
-    buildClientJs: buildClientJsPath(),
-    electronBin: process.execPath,
     docs: [
       { label: 'Apple 앱 데이터 접근 진단(첨부·링크·폴더 등 기본 필드 밖 데이터를 읽기 전에)', path: docs.appleGuide },
       ...(docs.manifestDoc ? [{ label: '앱 선언 설계 문서(예시의 tray·notify·ai는 아직 없는 능력)', path: docs.manifestDoc }] : []),

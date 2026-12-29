@@ -69,6 +69,7 @@ export async function launchApp(options: LaunchOptions = {}): Promise<AppHandle>
   env.HACKMAC_USER_DATA = userData;
   env.HACKMAC_E2E_QUIET = '1';
   if (!options.real) Object.assign(env, { HACKMAC_CLI_DIRS: cliDir, ...cliEnv });
+  if (options.seed) env.HACKMAC_E2E_SEAL_SEEDS = '1'; // 심은 앱을 HackMac이 설치한 것으로 친다(seal.spec.ts만 끈다)
   Object.assign(env, options.env ?? {});
 
   // REPO_ROOT(파일이 아니라 디렉터리)를 넘겨야 Electron이 REPO_ROOT/package.json의
@@ -113,8 +114,6 @@ export function callPopupCli(userData: string, args: string[]): Promise<PopupCli
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   delete env.ELECTRON_RUN_AS_NODE;
   env.HACKMAC_POPUP_SOCK = join(userData, 'popup.sock');
-  env.HACKMAC_ELECTRON_BIN = join(REPO_ROOT, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
-  env.HACKMAC_POPUP_CLIENT_JS = join(REPO_ROOT, 'resources/bin/hackmac-popup-client.cjs');
 
   return new Promise((resolve) => {
     const child = spawn(join(REPO_ROOT, 'resources/bin/hackmac-popup'), args, { env });

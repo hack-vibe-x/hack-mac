@@ -26,30 +26,23 @@ export function popupWrapperPath(): string {
   return path.join(binDir(), 'hackmac-popup');
 }
 
-/** The Node client the wrapper execs via `ELECTRON_RUN_AS_NODE=1` — plain
- * JSON over the socket, no shell-level escaping. */
-export function popupClientJsPath(): string {
-  return path.join(binDir(), 'hackmac-popup-client.cjs');
+/** hackmac-popup·tray·build(zsh)가 부르는 Swift 명령. 소스는 resources/native/, 컴파일은 scripts/build-native.mjs */
+export function nativeCliPath(): string {
+  return path.join(binDir(), 'hackmac-cli');
 }
 
-/** 앱이 메뉴바 항목을 바꿀 때 부르는 `hackmac-tray`(zsh)와 그 Node 클라이언트 */
+/** 앱이 메뉴바 항목을 바꿀 때 부르는 `hackmac-tray`(zsh) */
 export function trayWrapperPath(): string {
   return path.join(binDir(), 'hackmac-tray');
-}
-export function trayClientJsPath(): string {
-  return path.join(binDir(), 'hackmac-tray-client.cjs');
 }
 /** 게이트가 $HACKMAC_TRAY 자리에 넣는 가짜. modules/build/gate.ts의 stubEnv가 팝업 가짜 옆에서 찾는다 */
 export function trayStubPath(): string {
   return path.join(binDir(), 'hackmac-tray-stub');
 }
 
-/** 제작 에이전트가 부르는 `hackmac-build`(zsh)와 그 Node 클라이언트 */
+/** 제작 에이전트가 부르는 `hackmac-build`(zsh) */
 export function buildWrapperPath(): string {
   return path.join(binDir(), 'hackmac-build');
-}
-export function buildClientJsPath(): string {
-  return path.join(binDir(), 'hackmac-build-client.cjs');
 }
 /** 검증 게이트가 시험을 돌릴 때 $HACKMAC_POPUP 자리에 넣는 가짜 팝업 */
 export function popupStubPath(): string {

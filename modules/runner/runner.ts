@@ -36,6 +36,8 @@ export type RunnerEvent =
   | { kind: 'run.end'; appId: string; script: string; code: number | null; signal: string | null; ms: number; logPath: string; stopped?: boolean }
   | { kind: 'resident.restart'; appId: string; attempt: number; delayMs: number }
   | { kind: 'resident.hung'; appId: string; heartbeatSec: number }
+  /** 실행 직전 검사(봉인)에 걸려 돌리지 않았다 */
+  | { kind: 'run.blocked'; appId: string; script: string; reason: string }
   | { kind: 'resident.gaveup'; appId: string; crashes: number; windowMs: number };
 
 export interface RunContext {
@@ -48,7 +50,7 @@ export interface RunContext {
   env: Record<string, string>;
 }
 
-export interface RunResult { success: boolean; code: number | null; signal: string | null; stdout: string; stderr: string; logPath: string }
+export interface RunResult { success: boolean; code: number | null; signal: string | null; stdout: string; stderr: string; logPath: string; /** 실행 직전 검사에 걸려 돌리지 않았다 */ blocked?: true }
 
 export interface RunnerOptions {
   logsRoot: string;
@@ -60,12 +62,16 @@ export interface RunnerOptions {
   crashLimit?: number;
   crashWindowMs?: number;
   shell?: string;
+  /** 스크립트를 띄우기 직전마다 부른다. 돌리면 안 되는 이유를 돌려주면 띄우지 않는다 */
+  precheck?: (ctx: RunContext) => string | null;
 }
 
 const envKey = (k: string): string => k.toUpperCase().replace(/-/g, '_');
 
 const buildEnv = (ctx: RunContext): NodeJS.ProcessEnv => ({
   ...process.env,
+  // 스크립트마다 ~/.zshenv가 먼저 돌지 않게 한다(다른 프로그램이 거기 넣은 코드가 HackMac의 자식으로 돈다). 늘 비어 있고 root만 쓰는 폴더다
+  ZDOTDIR: '/var/empty',
   HACKMAC_APP_DIR: ctx.appDir,
   HACKMAC_DATA_DIR: ctx.dataDir,
   ...Object.fromEntries(Object.entries(ctx.settings).map(([k, v]) => [`HACKMAC_SETTING_${envKey(k)}`, v])),
@@ -100,6 +106,7 @@ export class Runner {
       crashLimit: 5,
       crashWindowMs: 10 * 60_000,
       shell: '/bin/zsh',
+      precheck: () => null,
       ...options,
     };
   }
@@ -110,6 +117,14 @@ export class Runner {
       const script = join(ctx.appDir, trigger.script);
       try { chmodSync(script, 0o755); } catch { /* 읽기 전용이어도 zsh가 파일 인자로 읽으므로 상관없다 */ }
       const log = startExecLog(this.o.logsRoot, ctx.appId, script);
+      const blocked = this.o.precheck(ctx);
+      if (blocked) {
+        log.line(`실행하지 않음: ${blocked}`);
+        log.close();
+        this.o.onEvent({ kind: 'run.blocked', appId: ctx.appId, script: trigger.script, reason: blocked });
+        resolve({ success: false, code: null, signal: null, stdout: '', stderr: blocked, logPath: log.path, blocked: true });
+        return;
+      }
       log.line(`실행 시작: ${trigger.script} (${trigger.kind})`);
       const started = Date.now();
       const child = spawnGroup(this.o.shell, script, ctx.dataDir, buildEnv(ctx));
@@ -184,6 +199,15 @@ class Resident {
     const script = join(this.ctx.appDir, this.trigger.script);
     try { chmodSync(script, 0o755); } catch { /* 위와 같다 */ }
     const log = startExecLog(this.o.logsRoot, this.ctx.appId, script);
+    const blocked = this.o.precheck(this.ctx);
+    if (blocked) {
+      log.line(`실행하지 않음: ${blocked}`);
+      log.close();
+      this.stopping = true;
+      this.onGaveUp();
+      this.o.onEvent({ kind: 'run.blocked', appId: this.ctx.appId, script: this.trigger.script, reason: blocked });
+      return;
+    }
     this.log = log;
     log.line(`상주 시작: ${this.trigger.script} (heartbeat ${this.trigger.heartbeat}s)`);
     const started = Date.now();

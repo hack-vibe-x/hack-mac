@@ -36,7 +36,7 @@ const teamDeps = (over: Partial<TeamDeps> = {}): TeamDeps => ({
   installedVersion: () => '1',
   gate: { capabilities: {}, realHome: homedir(), popupStub: join(CWD, 'resources', 'bin', 'hackmac-popup-stub') },
   engine: () => ({ vendor: 'claude', bin: process.execPath, env: { ...process.env } as Record<string, string> }),
-  agentPaths: { buildWrapper: join(CWD, 'resources', 'bin', 'hackmac-build'), buildClientJs: join(CWD, 'resources', 'bin', 'hackmac-build-client.cjs'), electronBin: process.execPath, docs: [] },
+  agentPaths: { buildWrapper: join(CWD, 'resources', 'bin', 'hackmac-build'), docs: [] },
   instructions: '유지보수 팀 지시',
   ledgerText: () => '(원장)',
   memoryText: () => '(기억)',

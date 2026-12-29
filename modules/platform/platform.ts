@@ -8,7 +8,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { AppManifest, Trigger } from '../../shared/manifest.ts';
 import { assign, fillHotkeys, release, slotId, type Assignments } from '../hotkey/slots.ts';
 import { extract, pack, preview, unpack, type BundlePreview } from '../bundle/bundle.ts';
@@ -19,6 +19,7 @@ import { Settings } from '../settings/settings.ts';
 import { cronAt, effectiveValue, normalizeValue, toField, type SettingField } from '../settings/values.ts';
 import type { SecretStore } from '../secrets/secrets.ts';
 import { writeV2Package } from '../store/fromV1.ts';
+import { digestPackage, type Seals } from '../store/seal.ts';
 import { readPackage, Store, type InstalledApp } from '../store/store.ts';
 
 export interface HotkeyPort {
@@ -43,7 +44,11 @@ export interface PlatformOptions {
     /** 앱이 켜졌다 / 꺼졌다(메뉴바 항목을 붙이고 뗀다) */
     onAppEnabled?: (appId: string, manifest: AppManifest) => void;
     onAppDisabled?: (appId: string) => void;
+    /** 켜져 있던 앱의 파일이 봉인과 달라 껐다. 호출자가 사용자에게 묻는다 */
+    onAppBlocked?: (appId: string) => void;
   };
+  /** 패키지 봉인. 없으면 확인하지 않는다(시험) */
+  seals?: Seals;
   /** 비밀값 보관(암호화). 없으면 비밀값을 못 저장한다 */
   secrets?: SecretStore;
   now?: () => Date;
@@ -73,7 +78,10 @@ export type AppSettingsView =
   | { ok: true; fields: SettingField[]; secrets: { key: string; label: string; required: boolean; isSet: boolean }[]; missing: string[] }
   | { ok: false; error: string };
 
-export type EnableResult = { ok: true; problems: string[] } | { ok: false; reason: string };
+/** untrusted: 봉인이 없거나 맞지 않는다. 사용자가 확인하면 trust()한 뒤 다시 켠다 */
+export type EnableResult = { ok: true; problems: string[] } | { ok: false; reason: string; untrusted?: true };
+
+const UNTRUSTED = 'HackMac 밖에서 넣거나 바꾼 앱이라 확인이 필요해요';
 
 interface Live { manifest: AppManifest; accelerators: string[]; schedules: { cron: Cron | null; everySec: number | null; trigger: Trigger; lastRun: number }[] }
 
@@ -99,7 +107,9 @@ export class Platform {
         for (const l of this.listeners) {
           try { l(e); } catch { /* 듣는 쪽 오류가 실행기를 멈추지 않는다 */ }
         }
+        if (e.kind === 'run.blocked') void this.disable(e.appId).then(() => o.hooks?.onAppBlocked?.(e.appId));
       },
+      precheck: (ctx) => (this.sealed(ctx.appId, ctx.appDir) ? null : UNTRUSTED),
       ...o.runner,
     });
   }
@@ -108,6 +118,33 @@ export class Platform {
   subscribe(cb: (e: RunnerEvent) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
+  }
+
+  private sealed(appId: string, dir: string): boolean {
+    return this.o.seals?.verify(`app:${appId}:${basename(dir)}`, dir) ?? true;
+  }
+
+  private seal(appId: string, dir: string): void {
+    this.o.seals?.seal(`app:${appId}:${basename(dir)}`, dir);
+  }
+
+  /** 사용자가 "계속 쓰기"를 골랐다: 지금 파일 그대로 봉인한다 */
+  trust(appId: string): boolean {
+    const dir = this.store.currentDir(appId);
+    if (!dir) return false;
+    try {
+      this.seal(appId, dir);
+    } catch {
+      return false;
+    }
+    this.ledger.append({ kind: 'app.trusted', appId });
+    return true;
+  }
+
+  /** 사용자가 "꺼 두기"를 골랐다: 다음에 뜰 때 다시 켜려 하지 않는다 */
+  distrust(appId: string): void {
+    this.settings.update({ enabled: this.settings.get().enabled.filter((x) => x !== appId) });
+    this.ledger.append({ kind: 'app.distrusted', appId });
   }
 
   isEnabled(appId: string): boolean {
@@ -148,12 +185,17 @@ export class Platform {
       const dir = join(servicesDir, name);
       if (!existsSync(join(dir, 'manifest.json'))) continue;
       const id = `hackmac.${name}`;
-      if (this.store.get(id)?.current) continue;
+      // 봉인이 맞지 않으면 묻지 않고 HackMac에 든 원본으로 새로 넣는다
+      const have = this.store.currentDir(id);
+      if (have && this.sealed(id, have)) continue;
       const tmp = mkdtempSync(join(tmpdir(), 'hackmac-v1-'));
       try {
         writeV2Package(dir, tmp, this.o.hackmacVersion);
         const r = this.store.install(tmp);
-        if (r.ok) installed.push(r.id);
+        if (r.ok) {
+          this.seal(r.id, r.dir);
+          installed.push(r.id);
+        }
         else errors.push(`${name}: ${r.errors.join('; ')}`);
       } catch (e) {
         errors.push(`${name}: ${(e as Error).message}`);
@@ -166,8 +208,15 @@ export class Platform {
   }
 
   /** 패키지 폴더를 설치한다(사용자가 파일을 올렸을 때·제작이 끝났을 때). 켜는 건 따로 */
-  install(pkgDir: string) {
-    const r = this.store.install(pkgDir);
+  install(pkgDir: string): ReturnType<Store['install']> {
+    let r: ReturnType<Store['install']>;
+    try {
+      if (this.o.seals) digestPackage(pkgDir); // 봉인할 수 없는 것(링크)은 넣기 전에 거절한다
+      r = this.store.install(pkgDir);
+      if (r.ok) this.seal(r.id, r.dir);
+    } catch (e) {
+      r = { ok: false, errors: [(e as Error).message] };
+    }
     this.ledger.append(r.ok ? { kind: 'app.installed', appId: r.id, version: r.version } : { kind: 'app.install.rejected', errors: r.errors });
     return r;
   }
@@ -355,6 +404,7 @@ export class Platform {
     if (this.live.has(appId)) return { ok: true, problems: this.problems.get(appId) ?? [] };
     const dir = this.store.currentDir(appId);
     if (!dir) return { ok: false, reason: '설치돼 있지 않거나 현재 버전이 없음' };
+    if (!this.sealed(appId, dir)) return { ok: false, reason: UNTRUSTED, untrusted: true };
     const read = readPackage(dir);
     if (!read.ok) return { ok: false, reason: read.errors.join('; ') };
     const m = read.manifest;
@@ -458,20 +508,21 @@ export class Platform {
       enabled: s.enabled.filter((x) => x !== appId),
     });
     this.o.secrets?.clearApp(appId);
+    this.o.seals?.forget(`app:${appId}:`);
     this.problems.delete(appId);
     this.ledger.append({ kind: 'app.removed', appId });
     return { ok: true };
   }
 
   /** 실행 서버가 다시 떴을 때. 하나가 실패해도 나머지는 켠다 */
-  restore(): { enabled: string[]; failed: { id: string; reason: string }[] } {
+  restore(): { enabled: string[]; failed: { id: string; reason: string; untrusted?: true }[] } {
     const enabled: string[] = [];
-    const failed: { id: string; reason: string }[] = [];
+    const failed: { id: string; reason: string; untrusted?: true }[] = [];
     for (const id of this.settings.get().enabled) {
       const r = this.enable(id);
       if (r.ok) enabled.push(id);
       else {
-        failed.push({ id, reason: r.reason });
+        failed.push({ id, reason: r.reason, ...(r.untrusted ? { untrusted: true as const } : {}) });
         this.ledger.append({ kind: 'app.restore.failed', appId: id, reason: r.reason });
       }
     }

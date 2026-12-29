@@ -14,6 +14,7 @@ import { builderInstructions } from '../modules/build/agent';
 import { Maintainer, type PendingFix } from '../modules/maintain/maintainer';
 import { createTeam } from '../modules/maintain/team';
 import type { Platform } from '../modules/platform/platform';
+import type { Seals } from '../modules/store/seal';
 import { CAPABILITIES } from './platformHost';
 import { popupStubPath } from './paths';
 import { requestPopup } from './popupWindow';
@@ -47,7 +48,7 @@ const tailOf = (file: string | null, n = 8000): string => {
 };
 
 
-export function startMaintain(platform: Platform, studio: StudioServices): { stop: () => void; forgetApp: (appId: string) => void } {
+export function startMaintain(platform: Platform, studio: StudioServices, seals: Seals): { stop: () => void; forgetApp: (appId: string) => void } {
   const logsRoot = app.getPath('logs');
   const pendingRoot = path.join(app.getPath('userData'), 'maintenance', 'pending');
   let maintainer: Maintainer;
@@ -97,6 +98,7 @@ export function startMaintain(platform: Platform, studio: StudioServices): { sto
       return r;
     },
     applyFix: (dir, id) => platform.applyFix(dir, id),
+    seals,
     userBusy: () => studio.userBusy(),
     autoApply: () => platform.settings.get().autoApplyFixes,
     threadNotice: (id, text) => void studio.noticeForApp(id, text),

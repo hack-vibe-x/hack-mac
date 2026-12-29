@@ -53,7 +53,7 @@ for (const vendor of ['claude', 'codex'] as Vendor[]) {
         installedVersion: () => '1',
         gate: { capabilities: { popup: 1 }, realHome: homedir(), popupStub: join(CWD, 'resources', 'bin', 'hackmac-popup-stub') },
         engine: () => ({ vendor, bin: st.bin!, env: envFor(st.bin!, {}, cleanEnv()) }),
-        agentPaths: { buildWrapper: join(CWD, 'resources', 'bin', 'hackmac-build'), buildClientJs: join(CWD, 'resources', 'bin', 'hackmac-build-client.cjs'), electronBin: join(CWD, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), docs: [] },
+        agentPaths: { buildWrapper: join(CWD, 'resources', 'bin', 'hackmac-build'), docs: [] },
         instructions,
         ledgerText: () => '(최근 사건 없음)',
         memoryText: () => '사용자: 단축키를 누르면 이름을 묻고 "안녕, 이름"을 파일에 남기는 앱을 만들어 줘.',

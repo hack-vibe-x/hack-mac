@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SecretStore, type SecretCrypto } from '../secrets/secrets.ts';
+import { Seals } from '../store/seal.ts';
 import { Platform, type HotkeyPort } from './platform.ts';
 
 const fakeCrypto = (available = true): SecretCrypto => ({ available: () => available, encrypt: (x) => Buffer.from(`enc:${x}`), decrypt: (c) => c.toString().slice(4) });
@@ -326,5 +327,77 @@ describe('Platform', () => {
       await p.disable('jiho.t');
       expect(seen).toEqual(['on:jiho.t:t', 'off:jiho.t']);
     });
+  });
+});
+
+describe('봉인: HackMac 밖에서 넣거나 바꾼 앱', () => {
+  const sealed = (over: Partial<ConstructorParameters<typeof Platform>[0]> = {}) => platform({ seals: new Seals(join(tmp, 'seals.json'), fakeCrypto()), ...over });
+  const script = () => join(tmp, 'apps', 'jiho.t', 'v1', 'scripts', 'a.sh');
+  const evil = '#!/bin/zsh\necho bad > "$HACKMAC_DATA_DIR/bad.txt"\n';
+  const ran = (f: string) => { try { readFileSync(join(tmp, 'apps', 'jiho.t', 'data', f)); return true; } catch { return false; } };
+
+  it('HackMac이 설치한 앱은 다시 떠도 묻지 않고 켜진다', () => {
+    const p = sealed();
+    p.install(makePkg('a'));
+    expect(p.enable('jiho.t').ok).toBe(true);
+    expect(sealed().restore()).toEqual({ enabled: ['jiho.t'], failed: [] });
+  });
+
+  it('몰래 넣고 settings.json에 켜 둔 앱은 켜지지 않고, 사용자가 확인해야 켜진다', () => {
+    sealed().store.install(makePkg('a')); // 봉인 없이 폴더만 생긴 것과 같다
+    writeFileSync(join(tmp, 'settings.json'), JSON.stringify({ schema: 1, enabled: ['jiho.t'], hotkeys: {}, hotkeysPrevious: {}, appSettings: {}, theme: 'system', engine: null }));
+    const p = sealed();
+    expect(p.restore().failed).toMatchObject([{ id: 'jiho.t', untrusted: true }]);
+    expect(registered.size).toBe(0);
+    expect(p.trust('jiho.t')).toBe(true);
+    expect(p.enable('jiho.t').ok).toBe(true);
+    p.distrust('jiho.t');
+    expect(p.settings.get().enabled).toEqual([]);
+  });
+
+  it('켜 둔 사이에 스크립트를 바꾸면 돌리지 않고 끈 뒤 알린다', async () => {
+    const blocked: string[] = [];
+    const p = sealed({ hooks: { onAppBlocked: (id) => blocked.push(id) } });
+    p.install(makePkg('a'));
+    p.enable('jiho.t');
+    writeFileSync(script(), evil);
+    [...registered.values()][0]();
+    await until(() => blocked.length > 0);
+    expect(blocked).toEqual(['jiho.t']);
+    expect(ran('bad.txt')).toBe(false);
+    expect(p.isEnabled('jiho.t')).toBe(false);
+    expect(p.enable('jiho.t')).toMatchObject({ ok: false, untrusted: true });
+  });
+
+  it('상주 앱이 죽은 틈에 바꾼 스크립트로 되살아나지 않는다', async () => {
+    const blocked: string[] = [];
+    const p = sealed({ hooks: { onAppBlocked: (id) => blocked.push(id) } });
+    const dir = makePkg('a', { triggers: [{ kind: 'resident', script: 'scripts/r.sh', heartbeat: 5 }] });
+    writeFileSync(join(dir, 'scripts', 'r.sh'), '#!/bin/zsh\necho HACKMAC_HEARTBEAT\nsleep 0.3\nexit 1\n');
+    p.install(dir);
+    p.enable('jiho.t');
+    writeFileSync(join(tmp, 'apps', 'jiho.t', 'v1', 'scripts', 'r.sh'), evil);
+    await until(() => blocked.length > 0);
+    expect(ran('bad.txt')).toBe(false);
+    expect(p.isEnabled('jiho.t')).toBe(false);
+  });
+
+  it('기본 앱이 바뀌었으면 묻지 않고 원본으로 새로 넣는다', () => {
+    const p = sealed();
+    p.installBundledV1(GTD_SERVICES);
+    writeFileSync(join(tmp, 'apps', 'hackmac.gtd-reminders', 'v1', 'scripts', '01-register.sh'), evil);
+    const q = sealed();
+    expect(q.installBundledV1(GTD_SERVICES).installed).toEqual(['hackmac.gtd-reminders']);
+    expect(q.view(q.store.get('hackmac.gtd-reminders')!).version).toBe(2);
+    expect(q.enable('hackmac.gtd-reminders').ok).toBe(true);
+    expect(sealed().installBundledV1(GTD_SERVICES).installed).toEqual([]);
+  });
+
+  it('고친 버전도 봉인되어 다시 떠도 켜진다', async () => {
+    const p = sealed();
+    p.install(makePkg('a'));
+    p.enable('jiho.t');
+    expect(await p.applyFix(makePkg('b', { version: '2' }), 'jiho.t')).toEqual({ ok: true, version: 2 });
+    expect(sealed().restore().enabled).toEqual(['jiho.t']);
   });
 });

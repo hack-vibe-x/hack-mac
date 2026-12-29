@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Ledger } from '../ledger/ledger.ts';
 import type { RunnerEvent } from '../runner/runner.ts';
+import { Seals } from '../store/seal.ts';
 import { Maintainer, type Incident, type MaintainDeps, type PendingFix, type TeamResult } from './maintainer.ts';
 
 let tmp: string;
@@ -332,5 +333,27 @@ describe('Maintainer: 앱을 지웠을 때', () => {
     expect(ui.offers).toEqual([]);
     expect(notices).toEqual([]);
     expect(kinds()).toContain('maintain.dropped');
+  });
+});
+
+describe('수정본 봉인', () => {
+  it('보관한 뒤 바뀌었거나 몰래 끼워 넣은 수정본은 보이지도 적용되지도 않는다', async () => {
+    const seals = new Seals(join(tmp, 'seals.json'), { available: () => true, encrypt: (x) => Buffer.from(x), decrypt: (b) => b.toString() });
+    const mm = make({ seals });
+    mm.handle(runEnd()); mm.handle(runEnd()); mm.handle(runEnd());
+    await settle();
+    const [fix] = mm.pending();
+    expect(fix.appId).toBe('a.app');
+
+    const planted = join(tmp, 'pending', 'planted');
+    mkdirSync(join(planted, 'app'), { recursive: true });
+    writeFileSync(join(planted, 'app', 'manifest.json'), '{}');
+    writeFileSync(join(planted, 'meta.json'), JSON.stringify({ ...fix, id: fix.id })); // 진짜 수정본의 id를 베껴도
+    expect(mm.pending().map((f) => f.id)).toEqual([fix.id]);
+
+    writeFileSync(join(fix.dir, 'manifest.json'), '{"bad":1}');
+    expect(mm.pending()).toEqual([]);
+    expect((await mm.apply(fix.id)).ok).toBe(false);
+    expect(applied).toEqual([]);
   });
 });

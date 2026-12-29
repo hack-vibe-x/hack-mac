@@ -63,6 +63,8 @@ export interface MaintainDeps {
   /** 팀에게 맡긴다. 수정한 패키지는 stageDir(= <pendingRoot>/<fixId>/app)에 둔다 */
   team: (incident: Incident, stageDir: string) => Promise<TeamResult>;
   applyFix: (pkgDir: string, appId: string) => Promise<{ ok: true; version: number } | { ok: false; error: string }>;
+  /** 수정본 봉인. 보관한 뒤 HackMac 밖에서 바뀌거나 끼워 넣은 것은 없는 것으로 친다. 없으면 확인하지 않는다(시험) */
+  seals?: { seal(subject: string, dir: string): void; verify(subject: string, dir: string): boolean; forget(prefix: string): void };
   userBusy: () => boolean;
   autoApply: () => boolean;
   ui: MaintainUi;
@@ -73,6 +75,7 @@ export interface MaintainDeps {
 
 const dateWord = (d: Date): string => `${d.getMonth() + 1}월 ${d.getDate()}일`;
 const HOUR = 3_600_000;
+const sealOf = (f: { id: string; appId: string }): string => `fix:${f.id}:${f.appId}`;
 
 export class Maintainer {
   private readonly cfg: PolicyConfig;
@@ -209,6 +212,7 @@ export class Maintainer {
         return;
       }
       const fix: PendingFix = { id: inc.fixId, appId: inc.appId, appName: inc.appName, cause: inc.diag.cause, problem: inc.diag.summary, summary: result.summary, createdAt: this.now().toISOString(), announced: false, dir: join(stage, 'app') };
+      this.d.seals?.seal(sealOf(fix), fix.dir);
       this.writeMeta(fix);
       this.d.ledger.append({ kind: 'maintain.fixed', appId: inc.appId, fixId: inc.fixId, summary: result.summary });
       if (this.d.autoApply()) {
@@ -242,7 +246,8 @@ export class Maintainer {
       .flatMap((id) => {
         try {
           const f = JSON.parse(readFileSync(join(this.d.pendingRoot, id, 'meta.json'), 'utf8')) as PendingFix;
-          return existsSync(f.dir) ? [{ ...f, dir: join(this.d.pendingRoot, id, 'app') }] : [];
+          const fix = { ...f, id, dir: join(this.d.pendingRoot, id, 'app') };
+          return existsSync(fix.dir) && (this.d.seals?.verify(sealOf(fix), fix.dir) ?? true) ? [fix] : [];
         } catch {
           return [];
         }
@@ -261,6 +266,7 @@ export class Maintainer {
       return r;
     }
     rmSync(join(this.d.pendingRoot, fixId), { recursive: true, force: true });
+    this.d.seals?.forget(sealOf(fix));
     this.d.ledger.append({ kind: 'maintain.applied', appId: fix.appId, fixId, version: r.version, auto: o.auto === true });
     this.d.threadNotice(fix.appId, `${dateWord(this.now())} 자동 수정${o.auto ? '(자동 적용)' : ''}: ${fix.problem}. ${fix.summary}`);
     return r;
@@ -270,6 +276,7 @@ export class Maintainer {
     const fix = this.pending().find((f) => f.id === fixId);
     if (!fix) return false;
     rmSync(join(this.d.pendingRoot, fixId), { recursive: true, force: true });
+    this.d.seals?.forget(sealOf(fix));
     this.d.ledger.append({ kind: 'maintain.dismissed', appId: fix.appId, fixId });
     return true;
   }

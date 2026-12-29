@@ -1,3 +1,4 @@
+import './harden'; // 맨 먼저
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, systemPreferences, Tray } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ import { logsRoot } from './exec-log';
 import { checkForUpdatesManually, initAutoUpdate } from './updater';
 import { appLog, describeError, serviceTag } from './log';
 import { startPopupServer, stopPopupServer } from './popupServer';
-import { activateService, createPlatform, listServices, themeOf } from './platformHost';
+import { activateService, askUntrusted, createPlatform, listServices, themeOf } from './platformHost';
 import { startMaintain } from './maintainHost';
 import { startStudio, type StudioHandle } from './studioHost';
 import type { Platform } from '../modules/platform/platform';
@@ -157,7 +158,7 @@ app.whenReady().then(() => {
   if (E2E_QUIET) Object.assign(globalThis, { __hackmacAppTrays: host.appTrays });
   const started = startStudio(platform);
   studio = started;
-  maintain = startMaintain(platform, started.services);
+  maintain = startMaintain(platform, started.services, host.seals);
 
   // 창을 만들기 전에 먼저 적용해야 위 backgroundColor 계산과 트래픽라이트
   // 등 네이티브 크롬이 처음부터 올바른 밝기로 뜬다.
@@ -199,7 +200,8 @@ app.whenReady().then(() => {
   // `type: 'agentService'`는 네이티브 모듈 없이 SMAppService를 직접 부른다(macOS 13+).
   // 사용자가 시스템 설정에서 끄면 status가 'requires-approval'로 온다 — 로그로만 남긴다.
   // 실제 서명 빌드에서 확인할 것: docs/hackmac-v2-research-2026-11-06.md 5절 1·2.
-  if (app.isPackaged) {
+  // 따로 띄운 시험용 인스턴스(HACKMAC_USER_DATA)는 등록하지 않는다 — 설치된 앱의 등록을 덮어쓴다.
+  if (app.isPackaged && !process.env.HACKMAC_USER_DATA) {
     try {
       app.setLoginItemSettings({ openAtLogin: true, type: 'agentService', serviceName: RESIDENT_SERVICE });
       const status = app.getLoginItemSettings({ type: 'agentService', serviceName: RESIDENT_SERVICE }).status;
@@ -242,6 +244,8 @@ app.whenReady().then(() => {
     createMainWindow();
   }
   createTray();
+  // 켜 두었는데 봉인이 없는 앱(봉인이 생기기 전에 설치한 앱 포함)은 여기서 한 번 묻는다
+  void askUntrusted(host.platform, host.untrusted);
 
   app.on('activate', () => createMainWindow());
   app.on('second-instance', () => createMainWindow());

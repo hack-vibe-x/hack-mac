@@ -1,6 +1,8 @@
 node_modules
 dist
 dist-electron
+# scripts/build-native.mjs가 만든다
+resources/bin/hackmac-cli
 release
 .DS_Store
 *.log

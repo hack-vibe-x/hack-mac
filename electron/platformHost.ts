@@ -5,19 +5,21 @@
  *
  * 렌더러 계약은 아직 v1(ServiceMeta)이다 — 화면을 새로 그리기 전까지 AppView를 ServiceMeta로 바꿔 준다.
  */
-import { app, globalShortcut, Notification, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Trigger } from '../shared/manifest';
 import type { ActivateResult, ServiceMeta, ThemePreference } from '../shared/types';
 import { ensureDirs, Platform, type AppView, type HotkeyPort } from '../modules/platform/platform';
 import type { RunResult } from '../modules/runner/runner';
-import { SecretStore } from '../modules/secrets/secrets';
+import { SecretStore, type SecretCrypto } from '../modules/secrets/secrets';
+import { readPackage } from '../modules/store/store';
+import { Seals } from '../modules/store/seal';
 import { cleanupOldLogs } from './exec-log';
 import { appLog, describeError, serviceTag } from './log';
 import { TrayHub } from '../modules/tray/tray';
 import { AppTrays } from './appTray';
-import { popupClientJsPath, popupSocketPath, popupWrapperPath, servicesDir, trayClientJsPath, trayWrapperPath } from './paths';
+import { popupSocketPath, popupWrapperPath, servicesDir, trayWrapperPath } from './paths';
 import { hideRunningStatus, showRunningStatus } from './popupWindow';
 
 /** 이 HackMac이 가진 능력과 버전. 앱의 `capabilities: { popup: ">=1" }`가 여기와 맞춰진다 */
@@ -62,12 +64,13 @@ const electronHotkeys: HotkeyPort = {
 };
 
 function notifyFailure(name: string, r: RunResult): void {
-  if (r.success) return; // 성공은 스크립트 자신이 알린다
+  if (r.success || r.blocked) return; // 성공은 스크립트 자신이 알린다. 봉인에 걸린 것은 askUntrusted가 묻는다
   const body = r.stderr.trim().slice(0, 200) || `문제가 생겼어요 (종료 코드 ${r.code ?? r.signal ?? '없음'})`;
   new Notification({ title: `⚠️ ${name} 실행에 실패했어요`, body }).show();
 }
 
-export interface PlatformHost { platform: Platform; trays: TrayHub; appTrays: AppTrays }
+/** untrusted: 켜 두었지만 봉인이 맞지 않아 켜지 않은 앱들 */
+export interface PlatformHost { platform: Platform; trays: TrayHub; appTrays: AppTrays; seals: Seals; untrusted: string[] }
 
 export function createPlatform(o: { openMain: () => void }): PlatformHost {
   const userData = app.getPath('userData');
@@ -81,11 +84,15 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
   migrateV1Settings(paths.settings);
 
   // 비밀값은 키체인이 쥔 키로 암호화해서 둔다(safeStorage). 쓸 수 없으면 저장을 거절한다
-  const secrets = new SecretStore(path.join(userData, 'secrets.json'), {
+  const crypto: SecretCrypto = {
     available: () => safeStorage.isEncryptionAvailable(),
     encrypt: (plain) => safeStorage.encryptString(plain),
     decrypt: (cipher) => safeStorage.decryptString(cipher),
-  });
+  };
+  const secrets = new SecretStore(path.join(userData, 'secrets.json'), crypto);
+  // dev는 배포본과 userData를 같이 쓰지만 키체인 키가 달라 서로의 봉인을 못 읽는다. 파일을 나눈다
+  const seals = new Seals(path.join(userData, app.isPackaged ? 'seals.json' : 'seals.dev.json'), crypto);
+  if (!app.isPackaged && process.env.HACKMAC_E2E_SEAL_SEEDS === '1') sealSeeds(userData, seals);
 
   const appTrays = new AppTrays({
     onOpenMain: o.openMain,
@@ -99,14 +106,13 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
   const platform: Platform = new Platform({
     paths,
     secrets,
+    seals,
     capabilities: CAPABILITIES,
     capabilityEnv: (appId, m) => ({
       HACKMAC_POPUP: popupWrapperPath(),
       HACKMAC_POPUP_SOCK: popupSocketPath(),
-      HACKMAC_ELECTRON_BIN: process.execPath,
-      HACKMAC_POPUP_CLIENT_JS: popupClientJsPath(),
       // 선언한 앱에만 표를 준다. 없으면 hackmac-tray가 이유를 말하고 끝난다
-      ...(m.capabilities.tray ? { HACKMAC_TRAY: trayWrapperPath(), HACKMAC_TRAY_CLIENT_JS: trayClientJsPath(), HACKMAC_APP_TOKEN: trays.tokenFor(appId) } : {}),
+      ...(m.capabilities.tray ? { HACKMAC_TRAY: trayWrapperPath(), HACKMAC_APP_TOKEN: trays.tokenFor(appId) } : {}),
     }),
     hotkeys: electronHotkeys,
     hackmacVersion: app.getVersion(),
@@ -128,6 +134,10 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
         if (m.capabilities.tray) trays.attach(appId, m.name, m.icon);
       },
       onAppDisabled: (appId) => trays.detach(appId),
+      onAppBlocked: (appId) => {
+        appLog.warn('platform', `${serviceTag(appId)} 파일이 봉인과 달라 껐음`);
+        void askUntrusted(platform, [appId]);
+      },
     },
   });
 
@@ -150,7 +160,62 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
   const restored = platform.restore();
   appLog.info('platform', `복원: 켜짐 ${restored.enabled.length}개, 실패 ${restored.failed.length}개`);
   for (const f of restored.failed) appLog.warn('platform', `${serviceTag(f.id)} 복원 실패: ${f.reason}`);
-  return { platform, trays, appTrays };
+  return { platform, trays, appTrays, seals, untrusted: restored.failed.filter((f) => f.untrusted).map((f) => f.id) };
+}
+
+/** E2E 전용: 시험이 미리 심은 앱과 수정본을 HackMac이 설치한 것으로 친다 */
+function sealSeeds(userData: string, seals: Seals): void {
+  const dirs = (p: string) => (fs.existsSync(p) ? fs.readdirSync(p).map((n) => [n, path.join(p, n)] as const) : []);
+  for (const [id, dir] of dirs(path.join(userData, 'apps'))) for (const [v, vdir] of dirs(dir)) if (/^v\d+$/.test(v)) seals.seal(`app:${id}:${v}`, vdir);
+  for (const [id, dir] of dirs(path.join(userData, 'maintenance', 'pending'))) {
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) as { appId: string };
+    seals.seal(`fix:${id}:${meta.appId}`, path.join(dir, 'app'));
+  }
+}
+
+let asking: Promise<unknown> = Promise.resolve();
+/**
+ * 봉인이 맞지 않는 앱을 계속 쓸지 묻고, 쓴다면 봉인해서 켠다. 하나씩 차례로 묻는다.
+ * 우리 팝업이 아니라 macOS 기본 창인 이유: 팝업은 소켓으로 누구나 띄울 수 있고 화면(렌더러)이 답을 준다. 이 답은 메인 프로세스만 받아야 한다.
+ */
+export function askUntrusted(p: Platform, ids: string[]): Promise<boolean> {
+  if (!ids.length) return Promise.resolve(true);
+  const next = asking.then(async () => {
+    const waiting = ids.filter((id) => !p.isEnabled(id));
+    if (!waiting.length) return true;
+    const names = waiting.map((id) => {
+      const dir = p.store.currentDir(id);
+      const r = dir ? readPackage(dir) : null;
+      return `${r?.ok ? r.manifest.name : '이름을 읽을 수 없는 앱'} (${id})`;
+    });
+    const keep = await askKeep(names);
+    for (const id of waiting) {
+      if (!keep || !p.trust(id)) p.distrust(id);
+      else {
+        const r = p.enable(id);
+        if (!r.ok) appLog.warn('platform', `${serviceTag(id)} 확인했지만 켜지 못함: ${r.reason}`);
+      }
+      appLog.info('platform', `${serviceTag(id)} 확인 결과: ${keep ? '계속 쓰기' : '꺼 두기'}`);
+    }
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('services:changed', null);
+    return keep;
+  });
+  asking = next.catch((err) => appLog.error('platform', `앱 확인 창 실패: ${describeError(err)}`));
+  return next;
+}
+
+async function askKeep(names: string[]): Promise<boolean> {
+  if (!app.isPackaged && process.env.HACKMAC_E2E_TRUST) return process.env.HACKMAC_E2E_TRUST === 'yes';
+  app.focus({ steal: true });
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    message: names.length === 1 ? '이 앱을 계속 쓸까요?' : `이 앱 ${names.length}개를 계속 쓸까요?`,
+    detail: `${names.join('\n')}\n\nHackMac은 앱 파일이 몰래 바뀌지 않았는지 확인해요. 여기 적힌 앱은 확인 기록이 없거나, 설치한 뒤에 파일이 바뀌었어요.\n\nHackMac을 업데이트한 직후라면 한 번은 물어봐요. 직접 만들거나 설치한 앱이면 계속 쓰세요. 모르는 앱이면 꺼 두세요.`,
+    buttons: ['꺼 두기', '계속 쓰기'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return response === 1;
 }
 
 /** v1 렌더러가 읽는 모양으로. 단축키 열은 배정된 자리, 못 붙은 트리거는 hotkeyError */
@@ -188,8 +253,9 @@ export function listServices(p: Platform): ServiceMeta[] {
   return p.list().map(toServiceMeta).filter((x): x is ServiceMeta => x !== null).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 }
 
-export function activateService(p: Platform, id: string): ActivateResult {
-  const r = p.enable(id);
+export async function activateService(p: Platform, id: string): Promise<ActivateResult> {
+  let r = p.enable(id);
+  if (!r.ok && r.untrusted && (await askUntrusted(p, [id]))) r = p.enable(id);
   if (!r.ok) {
     appLog.warn('platform', `${serviceTag(id)} 켜기 실패: ${r.reason}`);
     return { ok: false, errors: [{ shortcutId: id, name: id, message: r.reason }] };
