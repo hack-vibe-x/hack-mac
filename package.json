@@ -72,6 +72,10 @@
       {
         "from": "docs/service-copy-guide.md",
         "to": "agent/service-copy-guide.md"
+      },
+      {
+        "from": "build/Assets.car",
+        "to": "Assets.car"
       }
     ],
     "mac": {
@@ -93,6 +97,7 @@
         }
       ],
       "extendInfo": {
+        "CFBundleIconName": "AppIcon",
         "LSUIElement": true,
         "LSAppNapIsDisabled": true,
         "NSAppleEventsUsageDescription": "켜 둔 앱이 미리알림, 캘린더 같은 다른 앱을 대신 조작할 때 필요해요."
