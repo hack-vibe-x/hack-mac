@@ -5,13 +5,15 @@ import { AppSettings } from './AppSettings';
 
 interface Props {
   service: ServiceMeta;
+  /** 켜려고 사용자의 답을 기다리는 중 */
+  waiting: boolean;
   onToggle: (service: ServiceMeta) => void;
   onExport: (service: ServiceMeta) => void;
   onEdit: (service: ServiceMeta) => void;
   onRemove: (service: ServiceMeta) => void;
 }
 
-export function ServiceDetail({ service, onToggle, onExport, onEdit, onRemove }: Props) {
+export function ServiceDetail({ service, waiting, onToggle, onExport, onEdit, onRemove }: Props) {
   const [maint, setMaint] = useState<MaintenanceView | null>(null);
   const [maintMsg, setMaintMsg] = useState<string | null>(null);
   const refresh = useCallback(() => void window.playbook.maintenance(service.id).then(setMaint), [service.id]);
@@ -39,11 +41,13 @@ export function ServiceDetail({ service, onToggle, onExport, onEdit, onRemove }:
           <button className="header-button export-app-button" onClick={() => onExport(service)}>
             내보내기
           </button>
-          <button className={`toggle-button ${service.isActive ? 'is-active' : ''}`} onClick={() => onToggle(service)}>
+          <button className={`toggle-button ${service.isActive ? 'is-active' : ''}`} onClick={() => onToggle(service)} disabled={waiting} aria-busy={waiting}>
             {service.isActive ? (
               <>
                 <span className="status-dot" /> 켜짐
               </>
+            ) : waiting ? (
+              '허락 기다리는 중'
             ) : (
               '꺼짐'
             )}

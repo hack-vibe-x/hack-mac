@@ -2,17 +2,20 @@ import type { ServiceMeta } from '../../shared/types';
 
 interface CardProps {
   service: ServiceMeta;
+  /** 켜려고 사용자의 답을 기다리는 중 */
+  waiting: boolean;
   onActivate: (service: ServiceMeta) => void;
   onOpen: (service: ServiceMeta) => void;
 }
 
 interface Props {
   services: ServiceMeta[];
+  waiting: string[];
   onActivate: (service: ServiceMeta) => void;
   onOpen: (service: ServiceMeta) => void;
 }
 
-export function ServiceGrid({ services, onActivate, onOpen }: Props) {
+export function ServiceGrid({ services, waiting, onActivate, onOpen }: Props) {
   if (services.length === 0) {
     return (
       <div className="empty-state">
@@ -24,13 +27,13 @@ export function ServiceGrid({ services, onActivate, onOpen }: Props) {
   return (
     <div className="service-grid">
       {services.map((service, i) => (
-        <ServiceCard key={service.id} service={service} index={i} onActivate={onActivate} onOpen={onOpen} />
+        <ServiceCard key={service.id} service={service} waiting={waiting.includes(service.id)} index={i} onActivate={onActivate} onOpen={onOpen} />
       ))}
     </div>
   );
 }
 
-function ServiceCard({ service, index, onActivate, onOpen }: CardProps & { index: number }) {
+function ServiceCard({ service, waiting, index, onActivate, onOpen }: CardProps & { index: number }) {
   const handleClick = () => {
     if (service.isActive) onOpen(service);
     else onActivate(service);
@@ -42,6 +45,7 @@ function ServiceCard({ service, index, onActivate, onOpen }: CardProps & { index
         className={`service-card ${service.isActive ? 'is-active' : ''}`}
         style={{ ['--accent' as string]: service.accentColor, ['--i' as string]: index }}
         onClick={handleClick}
+        aria-busy={waiting}
       >
         <div className="service-card-icon">{service.icon}</div>
         <div className="service-card-name">{service.name}</div>
@@ -55,7 +59,7 @@ function ServiceCard({ service, index, onActivate, onOpen }: CardProps & { index
           ) : (
             <span className="status-pill">
               <span className="status-dot" />
-              눌러서 켜기
+              {waiting ? '허락 기다리는 중' : '눌러서 켜기'}
             </span>
           )}
         </div>

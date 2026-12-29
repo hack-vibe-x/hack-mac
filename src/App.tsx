@@ -24,6 +24,8 @@ export default function App() {
   const [installing, setInstalling] = useState(false);
   const [showAccounts, setShowAccounts] = useState(false);
   const [removing, setRemoving] = useState<{ service: ServiceMeta; busy: boolean } | null>(null);
+  const [waiting, setWaiting] = useState<string[]>([]);
+  const turningOn = useRef(new Set<string>());
   const [scrolled, setScrolled] = useState(false);
   const contentRef = useRef<HTMLElement>(null);
   const { toasts, push, dismiss } = useToasts();
@@ -106,28 +108,29 @@ export default function App() {
     void window.playbook.setThemePreference(pref);
   };
 
+  /** 켠다. 조작 허락처럼 사용자의 답을 기다리는 동안에는 다시 눌러도 또 켜지 않고, 기다리는 중임을 보인다 */
   const handleActivate = async (service: ServiceMeta) => {
-    const result = await window.playbook.activateService(service.id);
-    const refreshed = await window.playbook.listServices();
-    setServices(refreshed);
-    if (result.ok) {
-      push(`${service.icon} ${service.name}을(를) 켰어요`);
-    } else {
-      push(`${service.name} 일부 단축키를 켜지 못했어요: ${result.errors.map((e) => e.message).join(', ')}`, 'error');
+    if (turningOn.current.has(service.id)) return;
+    turningOn.current.add(service.id);
+    // 대부분은 바로 켜지므로, 오래 걸릴 때만 보여 깜빡이지 않게 한다
+    const timer = setTimeout(() => setWaiting((w) => [...w, service.id]), 300);
+    try {
+      const result = await window.playbook.activateService(service.id);
+      setServices(await window.playbook.listServices());
+      if (result.ok) push(`${service.icon} ${service.name}을(를) 켰어요`);
+      else push(`${service.name} 일부 단축키를 켜지 못했어요: ${result.errors.map((e) => e.message).join(', ')}`, 'error');
+    } finally {
+      clearTimeout(timer);
+      turningOn.current.delete(service.id);
+      setWaiting((w) => w.filter((id) => id !== service.id));
     }
   };
 
   const handleToggle = async (service: ServiceMeta) => {
-    if (service.isActive) {
-      await window.playbook.deactivateService(service.id);
-      push(`${service.icon} ${service.name}을(를) 껐어요`);
-    } else {
-      const result = await window.playbook.activateService(service.id);
-      if (result.ok) push(`${service.icon} ${service.name}을(를) 켰어요`);
-      else push(`${service.name} 일부 단축키를 켜지 못했어요: ${result.errors.map((e) => e.message).join(', ')}`, 'error');
-    }
-    const refreshed = await window.playbook.listServices();
-    setServices(refreshed);
+    if (!service.isActive) return handleActivate(service);
+    await window.playbook.deactivateService(service.id);
+    push(`${service.icon} ${service.name}을(를) 껐어요`);
+    setServices(await window.playbook.listServices());
   };
 
   const handleCheckForUpdates = async () => {
@@ -272,6 +275,7 @@ export default function App() {
         {isDetail ? (
           <ServiceDetail
             service={selected}
+            waiting={waiting.includes(selected.id)}
             onToggle={handleToggle}
             onExport={handleExport}
             onEdit={(x) => void handleEdit(x)}
@@ -302,7 +306,7 @@ export default function App() {
               </section>
             )}
             <h2 className="home-section-title">내 앱</h2>
-            <ServiceGrid services={services} onActivate={handleActivate} onOpen={(service) => setView({ name: 'detail', serviceId: service.id })} />
+            <ServiceGrid services={services} waiting={waiting} onActivate={handleActivate} onOpen={(service) => setView({ name: 'detail', serviceId: service.id })} />
           </>
         )}
       </>

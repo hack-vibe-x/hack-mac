@@ -17,7 +17,7 @@ Electron 팝업(`electron/popupWindow.ts`)은 로컬 유닉스 소켓(`electron/
 `e2e/helpers.ts`의 `launchApp()`이 Playwright의 `_electron` 드라이버로 패키지된(`dist-electron/main.js`) HackMac을 직접 띄운다:
 
 - `HACKMAC_USER_DATA=<임시 폴더>` — 실제 실행 중인 앱이나 다른 테스트 인스턴스와 설정 파일·popup 소켓·`requestSingleInstanceLock()`이 전혀 겹치지 않는다(`electron/main.ts`).
-- `HACKMAC_E2E_MAC=yes|no` — 조작 도우미 대신 허락/거절로 답한다(`e2e/mac.spec.ts`). 진짜 도우미는 서명한 배포본에서만 돈다.
+- `HACKMAC_E2E_MAC=yes|no` — 조작 도우미 대신 허락/거절로 답한다(`e2e/mac.spec.ts`). 폴더 경로를 주면 허락 창이 뜰 때마다 그 안의 `asked`에 한 줄 적고 `answer`(yes/no)가 생길 때까지 기다린다. 진짜 도우미는 서명한 배포본에서만 돈다.
 - `HACKMAC_E2E_QUIET=1` — 창을 화면 밖(-3000, -3000) 좌표에 띄우고 `showInactive()`로 보여준다. Playwright는 CDP로 창 내용을 직접 읽고 조작하므로 실제로 화면에 보이거나 OS 포커스를 가져갈 필요가 없다 — [hack-mind-map-for-mac](../hack-mind-map-for-mac)의 `MINDMAP_E2E_QUIET`과 같은 패턴.
 
 `npm run test:e2e`가 먼저 `npm run build`로 `dist-electron/main.js`를 만들어둔 뒤 `playwright test`를 돌린다 — 이 전제(빌드된 결과물이 있어야 함) 때문에 `test:e2e` 스크립트 자체에 빌드가 포함돼 있다.

@@ -5,7 +5,9 @@
  * 조작은 한 번에 앱 하나만. 하는 동안 메뉴바에 이름을 보이고, ⌃⌥⎋를 누르면 그 앱의 스크립트까지 끊는다.
  */
 import { app, dialog, globalShortcut, Notification, shell } from 'electron';
+import fs from 'node:fs';
 import type { Socket } from 'node:net';
+import path from 'node:path';
 import { macError, parseMacRequest, type MacReply, type MacScope } from '../shared/mac';
 import type { AppManifest } from '../shared/manifest';
 import { macScope, type Platform } from '../modules/platform/platform';
@@ -25,9 +27,19 @@ const TURN_TIMEOUT_MS = 30_000;
 
 type Reply = { ok?: boolean; error?: string; code?: string; result?: unknown; value?: boolean; accessibility?: boolean; screen?: boolean };
 
-/** E2E 전용: 도우미 대신 답한다. yes면 허락한 것으로, no면 거절한 것으로 */
+/** E2E 전용: 도우미 대신 답한다. yes면 허락한 것으로, no면 거절한 것으로. 폴더 경로면 창이 뜰 때마다 asked에 한 줄 적고 answer가 생길 때까지 기다린다 */
 const fake = !app.isPackaged ? process.env.HACKMAC_E2E_MAC : undefined;
+const fakeConsent = async (dir: string): Promise<Reply> => {
+  fs.appendFileSync(path.join(dir, 'asked'), '1\n');
+  const answer = path.join(dir, 'answer');
+  while (!fs.existsSync(answer)) await new Promise((r) => setTimeout(r, 50));
+  return { ok: true, value: fs.readFileSync(answer, 'utf8') === 'yes' };
+};
 const request = (r: Record<string, unknown>): Promise<Reply | null> => {
+  if (fake?.startsWith('/')) {
+    if (r.op === 'consented') return Promise.resolve({ ok: true, value: false });
+    if (r.op === 'consent') return fakeConsent(fake);
+  }
   if (fake) return Promise.resolve({ ok: true, value: fake === 'yes', accessibility: true, screen: true, ...(r.op === 'run' ? { result: [{ id: 'e1', text: `${String(r.app)}:${String(r.cmd)}` }] } : {}) });
   return new Promise((resolve) => native.control(JSON.stringify(r), (reply) => {
     try { resolve(reply === null ? null : (JSON.parse(reply) as Reply)); } catch { resolve(null); }
@@ -80,11 +92,24 @@ export class MacHost {
     return this.starting;
   }
 
-  /** 이미 허락했는지 확인하고, 아니면 묻는다. 허락됐으면 켤 수 있다. 권한이 꺼져 있으면 macOS의 안내 창도 띄운다 */
-  ask = async (appId: string): Promise<boolean> => {
+  private readonly asking = new Map<string, Promise<boolean>>();
+  /**
+   * 이미 허락했는지 확인하고, 아니면 묻는다. 허락됐으면 켤 수 있다. 권한이 꺼져 있으면 macOS의 안내 창도 띄운다.
+   * 답을 기다리는 동안 같은 것을 또 물으면 창을 더 띄우지 않고 그 답을 함께 쓴다. 조작할 대상이 달라졌으면 다른 물음이다.
+   */
+  ask = (appId: string): Promise<boolean> => {
     const m = this.manifest(appId);
-    if (!m?.capabilities.mac) return true;
+    if (!m?.capabilities.mac) return Promise.resolve(true);
     const scope = macScope(m);
+    const key = JSON.stringify([appId, scope.control, scope.screen]);
+    const waiting = this.asking.get(key);
+    if (waiting) return waiting;
+    const p = this.askOnce(appId, m, scope).finally(() => this.asking.delete(key));
+    this.asking.set(key, p);
+    return p;
+  };
+
+  private async askOnce(appId: string, m: AppManifest, scope: MacScope): Promise<boolean> {
     if (!(await this.start())) {
       appLog.warn('mac', `${serviceTag(appId)} 도우미를 쓸 수 없음`);
       if (app.isPackaged && macSupported) await this.explainDisabled();
@@ -102,7 +127,7 @@ export class MacHost {
       await request({ op: 'ask-permission', ...need });
     }
     return true;
-  };
+  }
 
   private async explainDisabled(): Promise<void> {
     app.focus({ steal: true });
