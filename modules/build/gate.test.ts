@@ -237,6 +237,47 @@ describe('runGate', () => {
     });
   });
 
+  describe('다른 앱 조작(mac)', () => {
+    const macApp = (over: Record<string, unknown> = {}, perms: Record<string, unknown> = {}) => {
+      write('manifest.json', JSON.stringify(manifest({
+        capabilities: { mac: '>=1' }, settings: [], permissions: { network: [], automation: [], accessibility: false, fullDiskAccess: false, control: ['com.apple.Notes'], ...perms }, ...over,
+      })));
+      write('scripts/hi.sh', '#!/bin/zsh\nid=$("$HACKMAC_MAC" wait --app com.apple.Notes --role button --title 저장 --timeout 5 --id) || { echo "판단: 버튼 없음"; exit 1 }\necho "판단: $id 누름"\n"$HACKMAC_MAC" press "$id"\n');
+      write('checks/R1-press.sh', '#!/bin/zsh\nmkdir -p "$HACKMAC_DATA_DIR/mac-stub"\nprint e7 > "$HACKMAC_DATA_DIR/mac-stub/wait"\nzsh "$HACKMAC_APP_DIR/scripts/hi.sh" || exit 1\n[[ "$(tail -1 "$HACKMAC_DATA_DIR/mac-stub.txt")" == $\'press\\te7\' ]]\n');
+      write('checks/E1-nobutton.sh', '#!/bin/zsh\n! zsh "$HACKMAC_APP_DIR/scripts/hi.sh" && ! grep -q press "$HACKMAC_DATA_DIR/mac-stub.txt"\n');
+    };
+    const o = (caps: Record<string, number> = { popup: 1, mac: 1 }) => opts({ capabilities: caps, requirements: [{ id: 'R1', manual: false }] });
+    const problems = async (caps?: Record<string, number>) => (await runGate(pkg, o(caps))).checks.find((c) => c.id === 'mac')!.problems;
+
+    it('가짜 명령으로 시험하고 통과한다. 실패 경로 시험이 없으면 걸린다', async () => {
+      macApp();
+      const r = await runGate(pkg, o());
+      expect(failed(r), formatReport(r)).toEqual([]);
+      rmSync(join(pkg, 'checks/E1-nobutton.sh'));
+      expect(failed(await runGate(pkg, o()))).toEqual(['baseline']);
+    });
+
+    it('선언하지 않은 대상과 능력을 짚는다. 창 읽기는 screen에 따로 적어야 한다', async () => {
+      macApp({}, { control: ['com.apple.TextEdit'] });
+      expect(await problems()).toEqual([expect.stringContaining('com.apple.Notes을 permissions.control에')]);
+      macApp();
+      write('scripts/hi.sh', '#!/bin/zsh\necho x\n"$HACKMAC_MAC" read --app com.apple.Notes --text\n');
+      expect(await problems()).toEqual([expect.stringContaining('permissions.screen에')]);
+      macApp({ capabilities: {} }, { control: [] });
+      expect(await problems()).toContainEqual(expect.stringContaining('capabilities에 "mac"'));
+      macApp();
+      write('scripts/hi.sh', '#!/bin/zsh\necho x\n');
+      expect(await problems()).toEqual([expect.stringContaining('쓰지 않는 허락')]);
+    });
+
+    it('System Events로 키를 치는 옛 방식을 막고 mac으로 안내한다. mac이 없는 HackMac에서는 막지 않는다', async () => {
+      macApp({ capabilities: {} }, { control: [], accessibility: true, automation: ['System Events'] });
+      write('scripts/hi.sh', '#!/bin/zsh\necho x\nosascript -e \'tell application "System Events" to keystroke "v" using command down\'\n');
+      expect(await problems()).toEqual([expect.stringContaining('scripts/hi.sh:3'), expect.stringContaining('permissions.accessibility')]);
+      expect(await problems({ popup: 1 })).toEqual([]);
+    });
+  });
+
   describe('여러 개 고르기(popup 2)', () => {
     const multiApp = (cap: string) => {
       write('manifest.json', JSON.stringify(manifest({ capabilities: { popup: cap }, settings: [] })));

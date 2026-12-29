@@ -3,6 +3,8 @@ dist
 dist-electron
 # scripts/build-native.mjs가 만든다
 resources/bin/hackmac-cli
+resources/bin/hackmac-native.node
+resources/native/out/
 release
 .DS_Store
 *.log

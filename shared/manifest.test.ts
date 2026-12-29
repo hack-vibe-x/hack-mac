@@ -169,4 +169,13 @@ describe('compareSemver', () => {
     expect(compareSemver('2.0.0', '2.1.0')).toBeLessThan(0);
     expect(compareSemver('10.0.0', '9.9.9')).toBeGreaterThan(0);
   });
+
+  it('mac 능력: 대상 앱과 능력을 함께 선언해야 하고, 금지 대상은 적을 수 없다', () => {
+    const perm = (over: object, capabilities: object = { mac: '>=1' }) => parseManifest({ ...good(), capabilities, permissions: { network: [], automation: [], accessibility: false, fullDiskAccess: false, ...over } });
+    expect(perm({ control: ['com.apple.Notes'] }).ok).toBe(true);
+    expect(perm({ screen: ['com.apple.Notes'] }).ok).toBe(true);
+    expect(perm({}).ok).toBe(false);
+    expect(perm({ control: ['com.apple.Notes'] }, {}).ok).toBe(false);
+    expect(perm({ control: ['com.apple.keychainaccess'] }).ok).toBe(false);
+  });
 });

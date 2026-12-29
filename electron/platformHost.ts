@@ -9,6 +9,7 @@ import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage }
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Trigger } from '../shared/manifest';
+import { MacHost, macSupported } from './macHost';
 import type { ActivateResult, ServiceMeta, ThemePreference } from '../shared/types';
 import { ensureDirs, Platform, type AppView, type HotkeyPort } from '../modules/platform/platform';
 import type { RunResult } from '../modules/runner/runner';
@@ -19,11 +20,11 @@ import { cleanupOldLogs } from './exec-log';
 import { appLog, describeError, serviceTag } from './log';
 import { TrayHub } from '../modules/tray/tray';
 import { AppTrays } from './appTray';
-import { popupSocketPath, popupWrapperPath, servicesDir, trayWrapperPath } from './paths';
+import { macWrapperPath, popupSocketPath, popupWrapperPath, servicesDir, trayWrapperPath } from './paths';
 import { hideRunningStatus, showRunningStatus } from './popupWindow';
 
 /** 이 HackMac이 가진 능력과 버전. 앱의 `capabilities: { popup: ">=1" }`가 여기와 맞춰진다 */
-export const CAPABILITIES: Record<string, number> = { popup: 2, tray: 1 };
+export const CAPABILITIES: Record<string, number> = { popup: 2, tray: 1, ...(macSupported ? { mac: 1 } : {}) };
 
 const SETTINGS_FILE = 'settings.json';
 
@@ -69,10 +70,10 @@ function notifyFailure(name: string, r: RunResult): void {
   new Notification({ title: `⚠️ ${name} 실행에 실패했어요`, body }).show();
 }
 
-/** untrusted: 켜 두었지만 봉인이 맞지 않아 켜지 않은 앱들 */
-export interface PlatformHost { platform: Platform; trays: TrayHub; appTrays: AppTrays; seals: Seals; untrusted: string[] }
+/** unconfirmed: 켜 두었지만 사용자가 확인해야 해서(봉인이 다름, 조작을 허락 안 함) 켜지 않은 앱들 */
+export interface PlatformHost { platform: Platform; trays: TrayHub; appTrays: AppTrays; seals: Seals; mac: MacHost; unconfirmed: string[] }
 
-export function createPlatform(o: { openMain: () => void }): PlatformHost {
+export function createPlatform(o: { openMain: () => void; onControl: (name: string | null) => void }): PlatformHost {
   const userData = app.getPath('userData');
   const paths = {
     apps: path.join(userData, 'apps'),
@@ -90,7 +91,7 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
     decrypt: (cipher) => safeStorage.decryptString(cipher),
   };
   const secrets = new SecretStore(path.join(userData, 'secrets.json'), crypto);
-  // dev는 배포본과 userData를 같이 쓰지만 키체인 키가 달라 서로의 봉인을 못 읽는다. 파일을 나눈다
+  // macOS 14 이하에서는 dev와 배포본이 userData를 같이 쓰지만 키체인 키가 달라 서로의 봉인을 못 읽는다. 파일을 나눈다
   const seals = new Seals(path.join(userData, app.isPackaged ? 'seals.json' : 'seals.dev.json'), crypto);
   if (!app.isPackaged && process.env.HACKMAC_E2E_SEAL_SEEDS === '1') sealSeeds(userData, seals);
 
@@ -102,17 +103,21 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
     },
   });
   const trays = new TrayHub(appTrays);
+  const mac = new MacHost(() => platform, o.onControl);
 
   const platform: Platform = new Platform({
     paths,
     secrets,
     seals,
     capabilities: CAPABILITIES,
+    controlAllowed: mac.controlAllowed,
+    askControl: mac.ask,
     capabilityEnv: (appId, m) => ({
       HACKMAC_POPUP: popupWrapperPath(),
       HACKMAC_POPUP_SOCK: popupSocketPath(),
       // 선언한 앱에만 표를 준다. 없으면 hackmac-tray가 이유를 말하고 끝난다
       ...(m.capabilities.tray ? { HACKMAC_TRAY: trayWrapperPath(), HACKMAC_APP_TOKEN: trays.tokenFor(appId) } : {}),
+      ...(m.capabilities.mac ? { HACKMAC_MAC: macWrapperPath() } : {}),
     }),
     hotkeys: electronHotkeys,
     hackmacVersion: app.getVersion(),
@@ -134,6 +139,9 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
         if (m.capabilities.tray) trays.attach(appId, m.name, m.icon);
       },
       onAppDisabled: (appId) => trays.detach(appId),
+      onAppRemoved: (appId, m) => {
+        if (m?.capabilities.mac) mac.forget(appId);
+      },
       onAppBlocked: (appId) => {
         appLog.warn('platform', `${serviceTag(appId)} 파일이 봉인과 달라 껐음`);
         void askUntrusted(platform, [appId]);
@@ -160,7 +168,7 @@ export function createPlatform(o: { openMain: () => void }): PlatformHost {
   const restored = platform.restore();
   appLog.info('platform', `복원: 켜짐 ${restored.enabled.length}개, 실패 ${restored.failed.length}개`);
   for (const f of restored.failed) appLog.warn('platform', `${serviceTag(f.id)} 복원 실패: ${f.reason}`);
-  return { platform, trays, appTrays, seals, untrusted: restored.failed.filter((f) => f.untrusted).map((f) => f.id) };
+  return { platform, trays, appTrays, seals, mac, unconfirmed: restored.failed.filter((f) => f.untrusted || f.needsControl).map((f) => f.id) };
 }
 
 /** E2E 전용: 시험이 미리 심은 앱과 수정본을 HackMac이 설치한 것으로 친다 */
@@ -171,6 +179,18 @@ function sealSeeds(userData: string, seals: Seals): void {
     const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) as { appId: string };
     seals.seal(`fix:${id}:${meta.appId}`, path.join(dir, 'app'));
   }
+}
+
+/** 다시 뜬 뒤: 켜 두었던 앱 중 확인이 필요한 것을 물어서 켠다. 조작 허락은 도우미가 기억하므로 대개 묻지 않고 켜진다 */
+export async function confirmRestored(h: PlatformHost): Promise<void> {
+  const p = h.platform;
+  await askUntrusted(p, h.unconfirmed.filter((id) => { const r = p.enable(id); return !r.ok && r.untrusted; }));
+  for (const id of h.unconfirmed) {
+    if (p.isEnabled(id) || !p.settings.get().enabled.includes(id)) continue;
+    if (await h.mac.ask(id)) p.enable(id);
+    else p.settings.update({ enabled: p.settings.get().enabled.filter((x) => x !== id) });
+  }
+  if (h.unconfirmed.length) for (const w of BrowserWindow.getAllWindows()) w.webContents.send('services:changed', null);
 }
 
 let asking: Promise<unknown> = Promise.resolve();
@@ -193,7 +213,7 @@ export function askUntrusted(p: Platform, ids: string[]): Promise<boolean> {
       if (!keep || !p.trust(id)) p.distrust(id);
       else {
         const r = p.enable(id);
-        if (!r.ok) appLog.warn('platform', `${serviceTag(id)} 확인했지만 켜지 못함: ${r.reason}`);
+        if (!r.ok && !r.needsControl) appLog.warn('platform', `${serviceTag(id)} 확인했지만 켜지 못함: ${r.reason}`);
       }
       appLog.info('platform', `${serviceTag(id)} 확인 결과: ${keep ? '계속 쓰기' : '꺼 두기'}`);
     }
@@ -253,9 +273,10 @@ export function listServices(p: Platform): ServiceMeta[] {
   return p.list().map(toServiceMeta).filter((x): x is ServiceMeta => x !== null).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 }
 
-export async function activateService(p: Platform, id: string): Promise<ActivateResult> {
+export async function activateService(p: Platform, mac: MacHost, id: string): Promise<ActivateResult> {
   let r = p.enable(id);
   if (!r.ok && r.untrusted && (await askUntrusted(p, [id]))) r = p.enable(id);
+  if (!r.ok && r.needsControl && (await mac.ask(id))) r = p.enable(id);
   if (!r.ok) {
     appLog.warn('platform', `${serviceTag(id)} 켜기 실패: ${r.reason}`);
     return { ok: false, errors: [{ shortcutId: id, name: id, message: r.reason }] };

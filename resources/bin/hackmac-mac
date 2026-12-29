@@ -1,0 +1,18 @@
+#!/bin/zsh
+# 다른 앱의 화면을 읽고 누른다(능력 mac). 하는 것은 별도 프로그램인 조작 도우미다(resources/native/mac-helper).
+#
+#   "$HACKMAC_MAC" windows [--app A]                              창 목록
+#   "$HACKMAC_MAC" find  --app A [--role R] [--title T] [--contains S] [--window W] [--limit N] [--id]
+#   "$HACKMAC_MAC" wait  --app A …(find와 같음) [--timeout 초] [--gone]
+#   "$HACKMAC_MAC" press 번호          "$HACKMAC_MAC" set 번호 "글"
+#   "$HACKMAC_MAC" front --app A       "$HACKMAC_MAC" key --app A cmd+s       "$HACKMAC_MAC" type --app A "글"
+#   "$HACKMAC_MAC" read  --app A [--text]                         창을 찍어 글자와 자리를 읽는다
+#   "$HACKMAC_MAC" click --app A --x N --y N                      창 왼쪽 위에서 잰 자리
+#
+# A는 번들 id(com.apple.Notes). 결과는 JSON. --id는 첫 번호만, --text는 글자만 한 줄씩.
+# 종료 코드: 0 됨 · 1 못 찾음/못 함 · 2 잘못 부름 · 3 허락·권한 없음 · 4 사용자가 멈춤
+if [[ -z "$HACKMAC_POPUP_SOCK" ]]; then
+  echo "hackmac-mac: 켜져 있는 HackMac 앱의 스크립트에서만 쓸 수 있어요" >&2
+  exit 2
+fi
+exec "${0:A:h}/hackmac-cli" mac "$@"

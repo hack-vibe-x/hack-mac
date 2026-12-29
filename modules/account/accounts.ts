@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountEnv, VENDORS, type Vendor } from './cli.ts';
+import { VENDORS, type Vendor } from './cli.ts';
 
 export const MAX_PER_VENDOR = 3;
 
@@ -117,12 +117,6 @@ export class AccountStore {
     this.data.active[a.vendor] = id;
     this.save();
     return true;
-  }
-
-  /** 그 계정으로 CLI를 부를 때 주는 환경변수(기본 계정이면 비어 있다) */
-  env(id: string): Record<string, string> {
-    const a = this.get(id);
-    return a ? accountEnv(a.vendor, a.configDir) : {};
   }
 }
 

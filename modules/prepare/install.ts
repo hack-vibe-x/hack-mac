@@ -35,6 +35,8 @@ export interface InstallDeps {
   scripts?: Partial<Record<Vendor, string>>;
   /** 설치 뒤 CLI를 찾을 폴더(기본 ~/.local/bin) */
   binDirs?: () => string[];
+  /** 깔린 CLI 찾기(기본은 binDirs에서 이름으로). 보호 폴더를 쓰면 서명을 확인한 복제본을 준다 */
+  find?: (vendor: Vendor) => string | null;
   log?: (vendor: Vendor, text: string) => void;
   timeoutMs?: number;
 }
@@ -59,7 +61,7 @@ export const createInstalls = (deps: InstallDeps = { spawn: nodeSpawn, home: hom
 
   const verify = (vendor: Vendor, env: Record<string, string>): Promise<{ bin: string | null; version: string | null }> =>
     new Promise((resolve) => {
-      const bin = resolveBin(vendor, binDirs());
+      const bin = deps.find ? deps.find(vendor) : resolveBin(vendor, binDirs());
       if (!bin) return resolve({ bin: null, version: null });
       const c = deps.spawn(bin, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';

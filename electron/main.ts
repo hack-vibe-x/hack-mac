@@ -9,7 +9,9 @@ import { logsRoot } from './exec-log';
 import { checkForUpdatesManually, initAutoUpdate } from './updater';
 import { appLog, describeError, serviceTag } from './log';
 import { startPopupServer, stopPopupServer } from './popupServer';
-import { activateService, askUntrusted, createPlatform, listServices, themeOf } from './platformHost';
+import { activateService, confirmRestored, createPlatform, listServices, themeOf, type PlatformHost } from './platformHost';
+import { releaseTestHelper } from './macHost';
+import { profile, useVaultTmp, vaultNotes } from './vault';
 import { startMaintain } from './maintainHost';
 import { startStudio, type StudioHandle } from './studioHost';
 import type { Platform } from '../modules/platform/platform';
@@ -61,10 +63,12 @@ if (process.env.HACKMAC_USER_DATA) {
 // services — hand off to the already-running instance instead.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) app.quit();
+else useVaultTmp();
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let platform: Platform | null = null;
+let macHost: PlatformHost['mac'] | null = null;
 let studio: StudioHandle | null = null;
 let maintain: ReturnType<typeof startMaintain> | null = null;
 
@@ -135,8 +139,16 @@ function buildAppMenu() {
 function createTray() {
   tray = new Tray(createTrayIcon());
   tray.setToolTip('HackMac');
+  drawTray(null);
+}
+
+/** 다른 앱을 조작하는 동안에는 누가 하고 있는지 메뉴바에 보이고, 멈추기를 맨 위에 둔다 */
+function drawTray(controlling: string | null) {
+  if (!tray) return;
+  tray.setTitle(controlling ? ` ${controlling} 조작 중` : '');
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      ...(controlling ? [{ label: '조작 멈추기 (⌃⌥⎋)', click: () => macHost?.stop() }, { type: 'separator' as const }] : []),
       { label: 'HackMac 열기', click: () => createMainWindow() },
       { type: 'separator' },
       { label: '종료', role: 'quit' },
@@ -152,8 +164,10 @@ app.whenReady().then(() => {
   }
 
   // 보관소·설정·원장을 먼저 세워야 테마(설정)와 단축키 복원이 가능하다.
-  const host = createPlatform({ openMain: createMainWindow });
+  for (const n of vaultNotes) appLog.info('vault', n);
+  const host = createPlatform({ openMain: createMainWindow, onControl: drawTray });
   platform = host.platform;
+  macHost = host.mac;
   // 메뉴바는 Playwright가 못 본다. E2E에서만 실제 Tray의 글자와 메뉴를 꺼내 볼 수 있게 한다(e2e/tray.spec.ts)
   if (E2E_QUIET) Object.assign(globalThis, { __hackmacAppTrays: host.appTrays });
   const started = startStudio(platform);
@@ -200,8 +214,8 @@ app.whenReady().then(() => {
   // `type: 'agentService'`는 네이티브 모듈 없이 SMAppService를 직접 부른다(macOS 13+).
   // 사용자가 시스템 설정에서 끄면 status가 'requires-approval'로 온다 — 로그로만 남긴다.
   // 실제 서명 빌드에서 확인할 것: docs/hackmac-v2-research-2026-11-06.md 5절 1·2.
-  // 따로 띄운 시험용 인스턴스(HACKMAC_USER_DATA)는 등록하지 않는다 — 설치된 앱의 등록을 덮어쓴다.
-  if (app.isPackaged && !process.env.HACKMAC_USER_DATA) {
+  // 시험용 프로필로 만든 빌드는 등록하지 않는다 — 설치된 앱의 등록을 덮어쓴다.
+  if (app.isPackaged && !profile) {
     try {
       app.setLoginItemSettings({ openAtLogin: true, type: 'agentService', serviceName: RESIDENT_SERVICE });
       const status = app.getLoginItemSettings({ type: 'agentService', serviceName: RESIDENT_SERVICE }).status;
@@ -233,7 +247,7 @@ app.whenReady().then(() => {
     appLog.error('main', `NSAppSleepDisabled 쓰기 실패: ${describeError(err)}`);
   }
 
-  startPopupServer(host.trays);
+  startPopupServer(host.trays, host.mac);
   initAutoUpdate();
   buildAppMenu();
   // 로그인 때 자동으로 뜬 실행(launchd `--role=resident`, 또는 옛 로그인 항목)은
@@ -244,8 +258,8 @@ app.whenReady().then(() => {
     createMainWindow();
   }
   createTray();
-  // 켜 두었는데 봉인이 없는 앱(봉인이 생기기 전에 설치한 앱 포함)은 여기서 한 번 묻는다
-  void askUntrusted(host.platform, host.untrusted);
+  // 켜 두었는데 봉인이 없거나 조작 허락을 확인해야 하는 앱
+  void confirmRestored(host).catch((err) => appLog.error('main', `켜 둔 앱 확인 실패: ${describeError(err)}`));
 
   app.on('activate', () => createMainWindow());
   app.on('second-instance', () => createMainWindow());
@@ -285,6 +299,7 @@ app.on('before-quit', (e) => {
   studio = null;
   const done = () => {
     stopPopupServer();
+    releaseTestHelper();
     appLog.info('main', '앱 종료');
     app.exit(0);
   };
@@ -307,7 +322,7 @@ const requirePlatform = (): Platform => {
 
 ipcMain.handle('services:list', () => listServices(requirePlatform()));
 
-ipcMain.handle('services:activate', (_e, id: string) => activateService(requirePlatform(), id));
+ipcMain.handle('services:activate', (_e, id: string) => activateService(requirePlatform(), macHost!, id));
 
 ipcMain.handle('services:deactivate', (_e, id: string) => requirePlatform().disable(id));
 

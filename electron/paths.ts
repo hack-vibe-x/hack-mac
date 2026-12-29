@@ -26,7 +26,7 @@ export function popupWrapperPath(): string {
   return path.join(binDir(), 'hackmac-popup');
 }
 
-/** hackmac-popup·tray·build(zsh)가 부르는 Swift 명령. 소스는 resources/native/, 컴파일은 scripts/build-native.mjs */
+/** hackmac-popup·tray·mac·build(zsh)가 부르는 Swift 명령. 소스는 resources/native/, 컴파일은 scripts/build-native.mjs */
 export function nativeCliPath(): string {
   return path.join(binDir(), 'hackmac-cli');
 }
@@ -34,6 +34,14 @@ export function nativeCliPath(): string {
 /** 앱이 메뉴바 항목을 바꿀 때 부르는 `hackmac-tray`(zsh) */
 export function trayWrapperPath(): string {
   return path.join(binDir(), 'hackmac-tray');
+}
+/** 앱이 다른 앱을 조작할 때 부르는 `hackmac-mac`(zsh) */
+export function macWrapperPath(): string {
+  return path.join(binDir(), 'hackmac-mac');
+}
+/** 게이트가 $HACKMAC_MAC 자리에 넣는 가짜 */
+export function macStubPath(): string {
+  return path.join(binDir(), 'hackmac-mac-stub');
 }
 /** 게이트가 $HACKMAC_TRAY 자리에 넣는 가짜. modules/build/gate.ts의 stubEnv가 팝업 가짜 옆에서 찾는다 */
 export function trayStubPath(): string {

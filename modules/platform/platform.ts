@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import type { MacScope } from '../../shared/mac.ts';
 import type { AppManifest, Trigger } from '../../shared/manifest.ts';
 import { assign, fillHotkeys, release, slotId, type Assignments } from '../hotkey/slots.ts';
 import { extract, pack, preview, unpack, type BundlePreview } from '../bundle/bundle.ts';
@@ -46,7 +47,12 @@ export interface PlatformOptions {
     onAppDisabled?: (appId: string) => void;
     /** 켜져 있던 앱의 파일이 봉인과 달라 껐다. 호출자가 사용자에게 묻는다 */
     onAppBlocked?: (appId: string) => void;
+    onAppRemoved?: (appId: string, manifest: AppManifest | null) => void;
   };
+  /** 다른 앱을 조작하는 앱(능력 mac)의 대상을 사용자가 허락했는가. 답은 도우미가 갖고 있어 미리 알아 둔 것을 본다(electron/macHost.ts) */
+  controlAllowed?: (appId: string, scope: MacScope) => boolean;
+  /** 새 버전을 켜기 전에 허락을 확인하거나 묻는다 */
+  askControl?: (appId: string) => Promise<unknown>;
   /** 패키지 봉인. 없으면 확인하지 않는다(시험) */
   seals?: Seals;
   /** 비밀값 보관(암호화). 없으면 비밀값을 못 저장한다 */
@@ -78,8 +84,10 @@ export type AppSettingsView =
   | { ok: true; fields: SettingField[]; secrets: { key: string; label: string; required: boolean; isSet: boolean }[]; missing: string[] }
   | { ok: false; error: string };
 
-/** untrusted: 봉인이 없거나 맞지 않는다. 사용자가 확인하면 trust()한 뒤 다시 켠다 */
-export type EnableResult = { ok: true; problems: string[] } | { ok: false; reason: string; untrusted?: true };
+/** untrusted: 봉인이 없거나 맞지 않는다. 사용자가 확인하면 trust()한 뒤 다시 켠다. needsControl: 다른 앱 조작을 아직 허락하지 않았다 */
+export type EnableResult = { ok: true; problems: string[] } | { ok: false; reason: string; untrusted?: true; needsControl?: true };
+
+export const macScope = (m: AppManifest): MacScope => ({ control: m.permissions.control ?? [], screen: m.permissions.screen ?? [] });
 
 const UNTRUSTED = 'HackMac 밖에서 넣거나 바꾼 앱이라 확인이 필요해요';
 
@@ -167,6 +175,7 @@ export class Platform {
       return { ok: false, error: `수정본의 id(${r.id})가 앱 id(${appId})와 달라요` };
     }
     if (!wasEnabled) return { ok: true, version: r.version };
+    await this.o.askControl?.(appId);
     await this.disable(appId);
     const e = this.enable(appId);
     if (e.ok) return { ok: true, version: r.version };
@@ -408,6 +417,7 @@ export class Platform {
     const read = readPackage(dir);
     if (!read.ok) return { ok: false, reason: read.errors.join('; ') };
     const m = read.manifest;
+    if (m.capabilities.mac && !(this.o.controlAllowed?.(appId, macScope(m)) ?? true)) return { ok: false, reason: '다른 앱을 조작하는 것을 아직 허락하지 않았어요', needsControl: true };
     const s = this.settings.get();
     const required = [
       ...m.settings.filter((d) => d.required && effectiveValue(d, s.appSettings[appId]) === undefined).map((d) => d.label),
@@ -496,6 +506,8 @@ export class Platform {
   async removeApp(appId: string): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!this.store.get(appId)) return { ok: false, error: '설치돼 있지 않은 앱이에요' };
     if (isBundledApp(appId)) return { ok: false, error: 'HackMac 기본 앱은 지울 수 없어요. 쓰지 않으려면 꺼 두세요' };
+    const dir = this.store.currentDir(appId);
+    const read = dir ? readPackage(dir) : null;
     await this.disable(appId);
     this.store.remove(appId, { keepData: false });
     const s = this.settings.get();
@@ -510,19 +522,21 @@ export class Platform {
     this.o.secrets?.clearApp(appId);
     this.o.seals?.forget(`app:${appId}:`);
     this.problems.delete(appId);
+    this.o.hooks?.onAppRemoved?.(appId, read?.ok ? read.manifest : null);
     this.ledger.append({ kind: 'app.removed', appId });
     return { ok: true };
   }
 
   /** 실행 서버가 다시 떴을 때. 하나가 실패해도 나머지는 켠다 */
-  restore(): { enabled: string[]; failed: { id: string; reason: string; untrusted?: true }[] } {
+  restore(): { enabled: string[]; failed: ({ id: string } & Omit<Extract<EnableResult, { ok: false }>, 'ok'>)[] } {
     const enabled: string[] = [];
-    const failed: { id: string; reason: string; untrusted?: true }[] = [];
+    const failed: ReturnType<Platform['restore']>['failed'] = [];
     for (const id of this.settings.get().enabled) {
       const r = this.enable(id);
       if (r.ok) enabled.push(id);
       else {
-        failed.push({ id, reason: r.reason, ...(r.untrusted ? { untrusted: true as const } : {}) });
+        const { ok: _, ...why } = r;
+        failed.push({ id, ...why });
         this.ledger.append({ kind: 'app.restore.failed', appId: id, reason: r.reason });
       }
     }

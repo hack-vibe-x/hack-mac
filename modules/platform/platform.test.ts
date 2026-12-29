@@ -401,3 +401,35 @@ describe('봉인: HackMac 밖에서 넣거나 바꾼 앱', () => {
     expect(sealed().restore().enabled).toEqual(['jiho.t']);
   });
 });
+
+describe('다른 앱 조작(mac) 허락', () => {
+  const macOver = (version: string, control: string[]) => ({ version, capabilities: { mac: '>=1' }, permissions: { network: [], automation: [], accessibility: false, fullDiskAccess: false, control } });
+  const setup = () => {
+    const allowed = new Set<string>();
+    const asked: string[] = [];
+    const removed: [string, boolean][] = [];
+    const p = platform({
+      capabilities: { popup: 1, mac: 1 },
+      controlAllowed: (_id, scope) => scope.control.every((x) => allowed.has(x)),
+      askControl: async (id) => { asked.push(id); },
+      hooks: { onAppRemoved: (id, m) => removed.push([id, !!m?.capabilities.mac]) },
+    });
+    return { p, allowed, asked, removed };
+  };
+
+  it('허락하기 전에는 켜지지 않고, 허락하면 켜진다', () => {
+    const { p, allowed } = setup();
+    p.install(makePkg('m1', macOver('1', ['com.apple.Notes'])));
+    expect(p.enable('jiho.t')).toMatchObject({ ok: false, needsControl: true });
+    expect(registered.size).toBe(0);
+    allowed.add('com.apple.Notes');
+    expect(p.enable('jiho.t')).toMatchObject({ ok: true });
+  });
+
+  it('지우면 허락을 거둘 수 있게 선언과 함께 알린다', async () => {
+    const { p, removed } = setup();
+    p.install(makePkg('m1', macOver('1', ['com.apple.Notes'])));
+    await p.removeApp('jiho.t');
+    expect(removed).toEqual([['jiho.t', true]]);
+  });
+});

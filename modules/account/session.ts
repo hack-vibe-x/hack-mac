@@ -41,6 +41,9 @@ const findCodex = (cfg: string, session: string): string | null => {
   return walk(root);
 };
 
+export const hasSession = (vendor: Vendor, cfg: string, session: string): boolean =>
+  SESSION_RE.test(session) && (vendor === 'claude' ? findClaude(cfg, session) : findCodex(cfg, session)) !== null;
+
 export function copySession(vendor: Vendor, fromCfg: string, toCfg: string, session: string): CopyResult {
   if (!SESSION_RE.test(session)) return { ok: false, reason: 'bad-session', detail: '세션 번호 모양이 이상해요' };
   if (vendor === 'claude') {

@@ -10,8 +10,9 @@
  *   declared     스크립트가 자동화하는 앱과 접속하는 주소가 선언(permissions)에 있다
  *   popup        osascript 다이얼로그(display dialog / choose from list)를 직접 그리지 않는다
  *   tray         메뉴바를 쓰면 능력을 선언했고, 누를 수 있는 메뉴가 있으면 action 트리거가 있다
+ *   mac          다른 앱을 조작하면 능력과 대상을 선언했고, HackMac에는 없는 권한(System Events 조작)에 기대지 않는다
  *   baseline     서비스 기준 중 코드가 볼 수 있는 것(docs/service-baseline.md): S2 선언한 설정을 스크립트가 읽고 읽는 설정은 선언돼 있다,
- *                S5 외부 접속·자동화가 있으면 실패 경로 시험(checks/E*-*.sh)이 있다, S7 스크립트마다 기록 줄(echo·log)이 있다
+ *                S5 외부 접속·자동화·조작이 있으면 실패 경로 시험(checks/E*-*.sh)이 있다, S7 스크립트마다 기록 줄(echo·log)이 있다
  *   syntax       zsh -n
  *   version      이미 설치된 앱이면 버전 번호가 올라갔다
  *   checks       빈 가짜 홈에 설치한 뒤 checks/*.sh를 기본 PATH만으로 실제로 돌린다(요구사항별)
@@ -50,10 +51,11 @@ export interface GateOptions {
   maxBytes?: number;
 }
 
-/** 시험을 돌릴 때 능력 명령 자리에 넣는 가짜들. 메뉴바 가짜는 팝업 가짜와 같은 폴더에 있다(resources/bin) */
+/** 시험을 돌릴 때 능력 명령 자리에 넣는 가짜들. 나머지는 팝업 가짜와 같은 폴더에 있다(resources/bin) */
 export const stubEnv = (popupStub: string): Record<string, string> => ({
   HACKMAC_POPUP: popupStub,
   HACKMAC_TRAY: join(dirname(popupStub), 'hackmac-tray-stub'),
+  HACKMAC_MAC: join(dirname(popupStub), 'hackmac-mac-stub'),
 });
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -65,6 +67,10 @@ const SUDO_RE = new RegExp(`${CMD_POS}sudo\\s`, 'm');
 const TELL_RE = /tell\s+application\s+(?:id\s+)?"([^"]+)"/gi;
 const URL_RE = /https?:\/\/([a-z0-9.-]+)/gi;
 const DIALOG_RE = /\b(display\s+dialog|choose\s+from\s+list|display\s+alert|choose\s+file)\b/i;
+/** 손쉬운 사용 권한이 있어야 되는 System Events 명령. 그 권한은 조작 도우미만 갖는다 */
+const UI_SCRIPT_RE = /\b(keystroke|key\s+code|UI\s+elements?)\b|\bclick\s+(at|button|menu|checkbox|radio|pop\s+up|row|static|UI)\b/i;
+/** $HACKMAC_MAC 명령 --app 번들id. 번들 id를 변수로 준 것은 볼 수 없다(도우미가 실행할 때 막는다) */
+const MAC_CALL_RE = /\$\{?HACKMAC_MAC\}?"?\s+([a-z]+)\b(?:[^|;&]*?--app\s+["']?([A-Za-z0-9][\w.-]*))?/g;
 const USER_PATH_RE = /\/Users\/(?!Shared\b)[A-Za-z0-9._-]+/;
 const REQ_FILE_RE = /^(R\d+)[-_.]/;
 const ERR_FILE_RE = /^checks\/E\d*[-_.][^/]*\.sh$/;
@@ -190,6 +196,29 @@ export async function runGate(pkgDir: string, o: GateOptions): Promise<GateRepor
     add('tray', '메뉴바', tray);
   }
 
+  // 다른 앱 조작: 옛 방식(System Events)은 HackMac에 손쉬운 사용 권한을 주지 않으므로 사용자 Mac에서 되지 않는다
+  if (m) {
+    const mac: string[] = [];
+    let uses = false;
+    for (const f of scripts.filter((x) => x.startsWith('scripts/'))) {
+      let text: string;
+      try { text = readFileSync(join(pkgDir, f), 'utf8'); } catch { continue; }
+      const lines = codeLines(text);
+      uses ||= lines.some(({ line }) => /\$\{?HACKMAC_MAC\b/.test(line));
+      for (const { n, line } of lines) {
+        if (o.capabilities.mac && /System Events/.test(text) && UI_SCRIPT_RE.test(line)) mac.push(`${f}:${n}: System Events로 키를 치거나 누를 수 없음(HackMac에는 손쉬운 사용 권한이 없다) → 능력 "mac"의 "$HACKMAC_MAC" press|set|key|type을 쓴다`);
+        for (const [, cmd, target] of line.matchAll(MAC_CALL_RE)) {
+          const field = cmd === 'read' ? 'screen' : 'control';
+          if (target && !(m.permissions[field] ?? []).includes(target)) mac.push(`${f}:${n}: ${cmd}의 대상 ${target}을 permissions.${field}에 적지 않음`);
+        }
+      }
+    }
+    if (o.capabilities.mac && m.permissions.accessibility) mac.push('permissions.accessibility는 더 쓰지 않음 → false로 두고 능력 "mac"과 permissions.control을 쓴다');
+    if (uses && !m.capabilities.mac) mac.push('$HACKMAC_MAC을 쓰지만 capabilities에 "mac": ">=1"이 없음');
+    if (!uses && m.capabilities.mac) mac.push('capabilities에 mac이 있지만 $HACKMAC_MAC을 부르는 스크립트가 없음 → 쓰지 않는 허락을 묻게 된다');
+    add('mac', '다른 앱 조작', [...new Set(mac)]);
+  }
+
   // 서비스 기준(코드가 볼 수 있는 것)
   const baseline: string[] = [];
   if (m) {
@@ -206,8 +235,8 @@ export async function runGate(pkgDir: string, o: GateOptions): Promise<GateRepor
     const declaredSecrets = new Set(m.secrets.map((d) => envKeyOf(d.key)));
     for (const k of used.SETTING) if (!declaredSettings.has(k)) baseline.push(`S2: 스크립트가 $HACKMAC_SETTING_${k}를 읽지만 settings에 선언이 없음 → 선언해야 설정 화면에 나온다`);
     for (const k of used.SECRET) if (!declaredSecrets.has(k)) baseline.push(`S2: 스크립트가 $HACKMAC_SECRET_${k}를 읽지만 secrets에 선언이 없음`);
-    if ((m.permissions.network.length > 0 || m.permissions.automation.length > 0) && !files.some((f) => ERR_FILE_RE.test(f))) {
-      baseline.push('S5: 인터넷 접속이나 다른 앱 자동화가 있는데 실패 경로 시험이 없음 → checks/E1-<이름>.sh로 접속 실패·빈 결과일 때 앱이 알리는지 시험한다');
+    if ((m.permissions.network.length > 0 || m.permissions.automation.length > 0 || m.capabilities.mac) && !files.some((f) => ERR_FILE_RE.test(f))) {
+      baseline.push('S5: 인터넷 접속이나 다른 앱 자동화·조작이 있는데 실패 경로 시험이 없음 → checks/E1-<이름>.sh로 접속 실패·빈 결과일 때 앱이 알리는지 시험한다');
     }
     for (const { f, text } of texts) {
       if (!f.endsWith('.sh')) continue;
@@ -220,7 +249,8 @@ export async function runGate(pkgDir: string, o: GateOptions): Promise<GateRepor
   const syntax: string[] = [];
   for (const f of scripts.filter((s) => s.endsWith('.sh'))) {
     const r = await run(shell, ['-n', join(pkgDir, f)], { cwd: pkgDir, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 10_000 });
-    if (r.code !== 0) syntax.push(`${f}: ${r.out.trim().split('\n').slice(0, 3).join(' / ')}`);
+    // 마지막 줄이 `! 명령`이면 문법이 맞아도 1로 끝난다. 진짜 오류는 늘 이유를 적는다
+    if (r.code !== 0 && r.out.trim()) syntax.push(`${f}: ${r.out.trim().split('\n').slice(0, 3).join(' / ')}`);
   }
   add('syntax', '셸 문법', syntax);
 

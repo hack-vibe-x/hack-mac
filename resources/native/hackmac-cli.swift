@@ -1,6 +1,7 @@
 // hackmac-cli: 스크립트와 제작 에이전트가 HackMac에 말을 거는 명령 하나.
 //   hackmac-cli popup …   resources/bin/hackmac-popup이 부른다(소켓)
 //   hackmac-cli tray …    resources/bin/hackmac-tray가 부른다(소켓)
+//   hackmac-cli mac …     resources/bin/hackmac-mac이 부른다(소켓 → HackMac → 조작 도우미)
 //   hackmac-cli build …   resources/bin/hackmac-build가 부른다(파일 통로, modules/build/inbox.ts)
 //
 // Node가 아니라 Swift인 이유: 앱 안의 Electron을 Node로 돌리려면 RunAsNode를 켜 둬야 하고,
@@ -199,6 +200,53 @@ func tray() -> Never {
   exit(0)
 }
 
+// ── mac ───────────────────────────────────────────────
+
+/** 종료 코드: 1 못 찾음·못 함 · 2 잘못 부름 · 3 허락·권한 없음, 금지 · 4 사용자가 멈춤 */
+func mac() -> Never {
+  let cmd = args.first ?? ""
+  // 명령마다 옵션 없이 받는 값의 이름
+  let positional: [String: [String]] = ["windows": [], "find": [], "wait": [], "press": ["id"], "set": ["id", "text"], "front": [], "key": ["key"], "type": ["text"], "read": [], "click": []]
+  guard var names = positional[cmd] else { fail("알 수 없는 명령: \(cmd.isEmpty ? "(없음)" : cmd) (\(positional.keys.sorted().joined(separator: "·")))") }
+  var out: [String: Any] = [:]
+  var onlyId = false, onlyText = false
+  var i = 1
+  while i < args.count {
+    let a = args[i]
+    i += 1
+    switch a {
+    case "--id" where cmd == "find" || cmd == "wait": onlyId = true
+    case "--text" where cmd == "read": onlyText = true
+    case "--gone": out["gone"] = true
+    case "--app", "--role", "--title", "--contains", "--window", "--timeout", "--limit", "--x", "--y":
+      guard i < args.count else { fail("\(a) 뒤에 값이 없음") }
+      let key = String(a.dropFirst(2))
+      if ["timeout", "limit", "x", "y"].contains(key) {
+        guard let n = Double(args[i]), n.isFinite else { fail("\(a)는 숫자여야 함: \(args[i])") }
+        out[key] = n
+      } else { out[key] = args[i] }
+      i += 1
+    default:
+      // 넣을 글이 "-"로 시작할 수 있어, 자리가 남아 있으면 값으로 본다
+      guard !names.isEmpty else { fail("알 수 없는 옵션: \(a)") }
+      out[names.removeFirst()] = a
+    }
+  }
+  guard names.isEmpty else { fail("\(cmd)에 \(names.joined(separator: ", "))가 필요함") }
+
+  let reply = roundTrip(["kind": "mac", "cmd": cmd, "args": out], retryFor: 3, failCode: 1)
+  guard let r = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else { fail("HackMac의 답을 읽을 수 없음", 1) }
+  guard r["ok"] as? Bool == true else {
+    fail(r["error"] as? String ?? "거절됨", ["usage": 2, "refused": 3, "stopped": 4][r["code"] as? String ?? ""] ?? 1)
+  }
+  let result = r["result"] ?? NSNull()
+  let list = result as? [[String: Any]]
+  if onlyId { if let id = list?.first?["id"] as? String { write(id + "\n", to: .standardOutput) } }
+  else if onlyText { write((list ?? []).compactMap { $0["text"] as? String }.map { $0 + "\n" }.joined(), to: .standardOutput) }
+  else if let data = try? JSONSerialization.data(withJSONObject: result, options: [.withoutEscapingSlashes, .sortedKeys, .fragmentsAllowed]) { write(String(decoding: data, as: UTF8.self) + "\n", to: .standardOutput) }
+  exit((cmd == "find" || cmd == "windows") && list?.isEmpty == true ? 1 : 0)
+}
+
 // ── build ─────────────────────────────────────────────
 
 let buildHelp = """
@@ -310,6 +358,7 @@ func build() -> Never {
 switch tool {
 case "popup": popup()
 case "tray": tray()
+case "mac": mac()
 case "build": build()
-default: fail("popup/tray/build 중 하나를 준다")
+default: fail("popup/tray/mac/build 중 하나를 준다")
 }

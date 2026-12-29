@@ -15,6 +15,8 @@ export function BundlePreviewDialog({ preview: p, busy, onInstall, onCancel }: P
   const blocked = p.missing.length > 0;
   const perms: string[] = [
     ...p.permissions.automation.map((a) => `${a} 앱을 조작해요`),
+    ...(p.permissions.control ?? []).map((a) => `${a}의 화면을 읽고 버튼을 누르거나 글을 넣어요`),
+    ...(p.permissions.screen ?? []).map((a) => `${a}의 창을 찍어 글자를 읽어요`),
     ...p.permissions.network.map((h) => `인터넷(${h})에 접속해요`),
     ...(p.permissions.accessibility ? ['키 입력을 대신 눌러요(손쉬운 사용 권한)'] : []),
     ...(p.permissions.fullDiskAccess ? ['디스크 전체를 읽어요(전체 디스크 접근 권한)'] : []),

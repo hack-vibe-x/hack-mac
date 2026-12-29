@@ -6,6 +6,8 @@
  * 받은 JSON이 신뢰 경계를 넘어온 것(남이 보낸 앱 파일)이므로 모든 칸을 따져 읽는다.
  */
 
+import { targetProblems } from './mac.ts';
+
 export const MANIFEST_SCHEMA = 1;
 
 export type HotkeyTrigger = { kind: 'hotkey'; script: string; key: string; name: string; description: string };
@@ -40,6 +42,9 @@ export interface Permissions {
   automation: string[];
   accessibility: boolean;
   fullDiskAccess: boolean;
+  /** 능력 `mac`으로 누르고 글을 넣을 앱 / 창을 찍어 글자를 읽을 앱(번들 id). 켤 때 사용자가 허락한다 */
+  control?: string[];
+  screen?: string[];
 }
 
 export interface Reference {
@@ -220,6 +225,12 @@ export const parseManifest = (raw: unknown): ManifestResult => {
     if (!Array.isArray(p.automation) || !p.automation.every(isStr)) errors.push('permissions.automation: 문자열 배열');
     if (typeof p.accessibility !== 'boolean') errors.push('permissions.accessibility: boolean');
     if (typeof p.fullDiskAccess !== 'boolean') errors.push('permissions.fullDiskAccess: boolean');
+    for (const f of ['control', 'screen'] as const) {
+      if (p[f] === undefined) continue;
+      errors.push(...targetProblems(`permissions.${f}`, p[f]));
+      if (Array.isArray(p[f]) && p[f].length && !(isObj(m.capabilities) && m.capabilities.mac)) errors.push(`permissions.${f}: capabilities에 "mac"이 필요함`);
+    }
+    if (isObj(m.capabilities) && m.capabilities.mac && ![p.control, p.screen].some((x) => Array.isArray(x) && x.length)) errors.push('capabilities.mac: 조작할 앱을 permissions.control이나 permissions.screen에 적어야 함');
   }
 
   checkSettings(errors, m.settings);

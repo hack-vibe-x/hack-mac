@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -102,5 +102,25 @@ describe('resident', () => {
     await new Promise((res) => setTimeout(res, 100));
     expect(events.filter((e) => e.kind === 'run.start').length).toBe(1);
     expect(events.some((e) => e.kind === 'resident.restart')).toBe(false);
+  });
+});
+
+describe('돌고 있는 스크립트', () => {
+  it('세션 번호로 어느 앱인지 알고, 끊으면 자식까지 끝나고, 끝난 뒤에는 모른다', async () => {
+    const r = runner();
+    const script = writeScript('long.sh', 'print $$ > "$HACKMAC_DATA_DIR/pid"\nsleep 20');
+    const done = r.runOnce(ctx, { kind: 'hotkey', script, key: 'x', name: 'x', description: 'x' });
+    const file = join(ctx.dataDir, 'pid');
+    await until(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+    const pid = Number(readFileSync(file, 'utf8'));
+    expect(r.appOfSession(pid)).toBe('jiho.t');
+    expect(r.appOfSession(process.pid)).toBe(null);
+    r.killApp('다른.앱');
+    expect(r.appOfSession(pid)).toBe('jiho.t');
+    const t0 = Date.now();
+    r.killApp('jiho.t');
+    expect((await done).success).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(r.appOfSession(pid)).toBe(null);
   });
 });

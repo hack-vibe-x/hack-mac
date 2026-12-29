@@ -18,7 +18,8 @@
     "typecheck": "tsc --noEmit && vitest run",
     "test:e2e": "npm run build && npm run kill:dev --silent && playwright test",
     "kill:dev": "pkill -f \"$(pwd)/node_modules/electron/dist/Electron.app\" 2>/dev/null; true",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:mac": "node scripts/test-mac-helper.mjs"
   },
   "dependencies": {
     "electron-log": "^5.4.4",
@@ -35,6 +36,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8",
+    "node-api-headers": "^1.9.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
     "vite-plugin-electron": "^0.29.0",
@@ -87,6 +89,10 @@
       "category": "public.app-category.productivity",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.inherit.plist",
+      "signIgnore": [
+        "Contents/Library/Helpers/HackMac Control.app"
+      ],
       "extraFiles": [
         {
           "from": "build/launchd",
@@ -94,6 +100,10 @@
           "filter": [
             "*.plist"
           ]
+        },
+        {
+          "from": "resources/native/out/HackMac Control.app",
+          "to": "Library/Helpers/HackMac Control.app"
         }
       ],
       "extendInfo": {

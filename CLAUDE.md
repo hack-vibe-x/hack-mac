@@ -27,6 +27,7 @@ npm run dev          # Electron + Vite 개발 서버
 npm run typecheck    # tsc --noEmit
 npm run build        # typecheck + 렌더러/일렉트론 번들
 npm run test:e2e     # build + Playwright E2E (화면 없이 실제 Electron을 띄워 스토어·팝업을 실제로 클릭/타이핑해 검증 — docs/e2e.md)
+npm run test:mac     # 조작 도우미를 시험용 앱에 대고 돌린다(권한을 켠 Mac에서만. 도는 동안 키보드·마우스를 만지지 않는다)
 npm run dist          # test:e2e 통과가 전제 + Developer ID 서명 + 공증(notarize) .dmg/.zip 빌드 (release/, 퍼블리시 안 함)
 npm run release       # test:e2e 통과가 전제 + dist와 동일 + GitHub Releases에 발행까지 (draft로 올라가므로 draft=false 수동 처리 필요)
 ```
@@ -78,6 +79,10 @@ npm run release       # test:e2e 통과가 전제 + dist와 동일 + GitHub Rele
 electron/main.ts         ─ 창 생성, 트레이, IPC 핸들러, --role 판단, 상주 agent(SMAppService) 등록, 종료 시 실행기 정리
 electron/platformHost.ts ─ 플랫폼 모듈에 Electron 것(globalShortcut, 팝업 env, 알림)을 주입, v1 설정 이전, AppView → ServiceMeta
 electron/harden.ts       ─ 배포본이 뜨자마자 모르는 실행 인자를 거절하고 환경변수를 정한 것만 남긴다. main.ts의 첫 import. 새 실행 인자·환경변수가 필요하면 여기 목록에 더한다(dev에서는 안 걸리고 배포본에서만 막힌다)
+electron/vault.ts        ─ 보호 폴더(macOS 15+ 배포본): userData를 `~/Library/Group Containers/493CJL5C9A.hackmac/data`로 옮겨 다른 프로그램이 앱·작업 폴더를 바꿔치기하지 못하게 한다. harden이 부른다
+electron/engines.ts      ─ claude·codex를 어디서 찾아 어떤 환경으로 돌리나. 보호 폴더가 있으면 서명을 확인한 복제본 + 격리된 홈·설정(modules/account/isolate.ts)
+electron/macHost.ts      ─ 능력 `mac`: 부른 스크립트가 어느 앱인지 확인해 조작 도우미에 넘긴다. 허락·금지는 도우미가 다시 확인한다(docs/hackmac-mac-helper.md 5절)
+electron/native.ts       ─ 네이티브 모듈(resources/native/hackmac-native.m): 보호 폴더 경로·소켓 상대의 세션·도우미와의 XPC
 electron/exec-log.ts     ─ 로그 폴더 위치와 오래된 실행 로그 정리
 electron/updater.ts      ─ GitHub Releases 기반 자동 업데이트 (electron-updater)
 modules/platform/        ─ 보관소·자리·실행기·원장·설정을 잇는 오케스트레이터 (Electron 없이 vitest로 시험)
@@ -103,7 +108,7 @@ modules/knowledge/       ─ 배운 것 쌓기(lessons.jsonl): 보완으로 고�
 modules/settings/values.ts ─ 앱 설정값 검증·기본값·time→cron(설정 화면·스크립트 env·스케줄이 같은 규칙)
 modules/secrets/         ─ 앱 비밀값(safeStorage 암호화, 못 쓰면 저장 거절)
 resources/agent/         ─ 요구 정리 담당 지시(builder.md: 질문으로 기준 캐내기 → req --accept → handoff)·유지보수 팀(maintainer.md)·능력 목록(capabilities.md)·roles/(전문 담당 지시와 공통 package-spec.md). 능력을 추가하면 capabilities.md도 고친다
-resources/bin/hackmac-build ─ 에이전트가 부르는 제작 명령. hackmac-popup-stub·hackmac-tray-stub은 게이트가 시험을 돌릴 때 쓰는 가짜
+resources/bin/hackmac-build ─ 에이전트가 부르는 제작 명령. hackmac-popup-stub·hackmac-tray-stub·hackmac-mac-stub은 게이트가 시험을 돌릴 때 쓰는 가짜
 electron/studioHost.ts   ─ 계정·스레드·채팅·제작 IPC. 지금은 실행 서버와 같은 메인 프로세스에서 돈다(--role=studio 분리는 이 파일만 옮기면 됨)
 src/studio/              ─ 첫 실행 엔진 선택·로그인(Onboarding), 스레드 화면(왼쪽 단계 + 오른쪽 채팅)
 shared/manifest.ts       ─ v2 앱 선언 타입과 검증
@@ -111,10 +116,11 @@ build/launchd/           ─ 상주 agent plist (electron-builder extraFiles로 
 electron/preload.ts     ─ contextBridge로 window.playbook / window.hackmacPopup API 노출
 electron/popupServer.ts ─ 스크립트 ↔ 팝업 창을 잇는 로컬 유닉스 소켓 서버
 electron/popupWindow.ts ─ 선택/입력/확인 팝업 BrowserWindow 생성·직렬화
-resources/bin/           ─ 스크립트가 부르는 명령(hackmac-popup·tray·build, zsh). 셋 다 옆의 hackmac-cli를 부른다
-resources/native/        ─ hackmac-cli의 Swift 소스. scripts/build-native.mjs가 dev·build·vitest 때 컴파일한다(Xcode 명령줄 도구 필요, 결과물은 커밋 안 함)
+resources/bin/           ─ 스크립트가 부르는 명령(hackmac-popup·tray·mac·build, zsh). 모두 옆의 hackmac-cli를 부른다
+resources/native/        ─ hackmac-cli·네이티브 모듈·조작 도우미(mac-helper/)의 소스. scripts/build-native.mjs가 dev·build·vitest 때 컴파일한다(Xcode 명령줄 도구 필요, 결과물은 커밋 안 함)
 build/AppIcon.icon       ─ 앱 아이콘 원본(Icon Composer). 고치면 build/make-icon.sh를 돌려 Assets.car·icon.icns를 함께 커밋한다
-build/after-pack.cjs     ─ 서명 전에 Electron fuse를 끈다. 설치된 HackMac은 Node로 돌지 않으므로 `ELECTRON_RUN_AS_NODE`·`child_process.fork`에 기대는 코드를 넣지 않는다(dev에서는 돌고 배포본에서만 깨진다)
+build/entitlements.mac.plist ─ `com.apple.security.*` 밖의 이름을 새로 지어 넣으면 서명·검증은 통과하는데 앱이 켜지지 않는다. 엔타이틀먼트·vault·도우미를 고치면 배포 전에 서명 시험본을 켜 본다(docs/hackmac-mac-helper.md 6절)
+build/after-pack.cjs     ─ 서명 전에 Electron fuse를 끄고 조작 도우미에 서명한다. 설치된 HackMac은 Node로 돌지 않으므로 `ELECTRON_RUN_AS_NODE`·`child_process.fork`에 기대는 코드를 넣지 않는다(dev에서는 돌고 배포본에서만 깨진다)
 shared/types.ts         ─ main ↔ renderer 공유 타입 (PopupRequest/PopupResult 포함)
 src/App.tsx             ─ 스토어 그리드 / 서비스 상세 뷰 전환
 src/store/, src/detail/ ─ 각 화면의 React 컴포넌트
@@ -137,7 +143,7 @@ src/popup/              ─ 팝업 창 전용 화면(PopupApp.tsx) — index.htm
 - **Reminders의 `whose` 필터는 종류에 따라 속도 차이가 크다.** `count of (every reminder whose completed is false)`처럼 개수만 세는 필터나, `name of every reminder of l` / `completed of every reminder of l`처럼 리스트 하나의 속성을 통째로 배열로 읽어오는 벌크 읽기(`04-status.sh`, `05-share.sh`가 이 패턴)는 몇 초 안에 끝나 안전하다. 반면 날짜 범위 whose 필터(Calendar에서 확인됨, `whose start date ≥ X`)는 20초 넘게 걸려 30초 타임아웃에 위험할 정도로 근접한다 — 이 패턴은 쓰지 않는다. per-item으로 순회하며 그때그때 속성을 하나씩 읽는 반복문도 항목 수가 많아지면 느려질 수 있으니, 개인 todo 리스트 규모(수십 개)를 벗어나는 사용 사례가 생기면 다시 점검할 것.
 - **AppleScript에서 `every X whose ...`로 얻은 리스트를 순회하며 그 안의 항목을 이동/삭제하면 인덱스 기반 참조가 밀려서 엉뚱한 항목을 건드릴 수 있다.** `07-normalize.sh`의 전체 삭제 경로는 이 문제를 피하려고 먼저 리스트 이름만 전부 스냅샷으로 읽어두고, 매 반복마다 그 이름으로 살아있는 참조를 다시 조회해서 지운다. 비슷한 "리스트를 보면서 항목을 옮기거나 지우는" 스크립트를 새로 만들 때 같은 패턴을 쓸 것.
 - **`osascript` heredoc 안에서 `choose from list`/`display dialog`를 Reminders 같은 다른 앱의 `tell application` 블록 안에 직접 쓰면 에러가 난다** (그 앱이 UI 다이얼로그 명령을 지원하지 않으므로). 서브루틴으로 빼서 `my 서브루틴이름(...)`으로 호출하면 `tell` 블록의 앱 스코프를 벗어나 최상위(현재 스크립트) 스코프에서 실행된다. 현재 GTD 스크립트들은 다이얼로그를 항상 `tell application "Reminders"` 블록 바깥에서 띄우도록 짜여 있어 이 문제를 안 겪지만, Reminders를 조회하며 그 자리에서 바로 골라야 하는 스크립트를 새로 만들 때는 이 우회가 필요할 수 있다.
-- **`npm run dev`와 설치된 패키지 앱은 같은 `userData` 경로를 공유한다** (`requestSingleInstanceLock()` 때문에 패키지 앱이 떠 있으면 dev 인스턴스가 조용히 안 켜짐). dev로 확인하기 전에 패키지 앱을 먼저 종료할 것.
+- **`npm run dev`와 설치된 패키지 앱은 macOS 15 이상에서 `userData`가 다르다**(패키지 앱은 보호 폴더, dev는 `~/Library/Application Support/hackmac`). 그래서 둘이 함께 켜지고 전역 단축키를 서로 가로챈다. macOS 14 이하에서는 자리가 같아 dev가 조용히 안 켜진다. 어느 쪽이든 dev로 확인하기 전에 패키지 앱을 먼저 종료할 것.
 - **`npm run dev`로 띄운 인스턴스를 세션 종료 없이 방치하면, 나중에 실행한 패키지 앱이 아니라 그 오래된 dev 창이 대신 뜨는 것처럼 보일 수 있다.** UI 확인이 끝나면 dev 프로세스를 직접 종료하는 습관을 들일 것 (`predev`/`predist` 훅이 다음 실행 시점에 정리하지만, 그 사이엔 여전히 혼동을 일으킬 수 있다).
 - **`System Events`의 `click at {x, y}`로 렌더러의 React `<button onClick>`을 누르는 건 이 환경에서 신뢰할 수 없다.** AX 쿼리는 클릭이 어떤 UI 엘리먼트에 맞았는지("group 1 of UI element ...")를 반환하지만, 실제로 Chromium의 클릭 이벤트가 발생하지 않아 `onClick` 핸들러가 실행되지 않는 경우를 실제로 겪었다(`services:activate` IPC가 안 불려서 `settings.json`이 그대로 비어있는 것으로 확인). mac-shortcut-manager CLAUDE.md의 "합성 키 입력이 globalShortcut까지 도달하지 않는다"는 기록과 같은 종류의 함정 — 클릭/키를 눌러야 확인되는 인터랙션은 자동화로 "안 된다"는 결과가 나와도 코드 버그의 증거가 아니다. 이런 경로는 코드 리뷰로 검증을 대신하거나, 사용자에게 직접 눌러봐 달라고 요청할 것.
 - **전역 단축키가 실제로 스크립트를 실행하는지, Reminders 자동화 권한 승인 흐름이 실제로 뜨는지는 이 환경에서 자동화로 끝까지 검증할 수 없다** (위 클릭 문제 + mac-shortcut-manager CLAUDE.md에 기록된 Reminders 자동화 권한 승인 창 블로킹 문제가 겹친다). `npm run typecheck`/`npm run build`/스토어 그리드가 뜨는 것까지만 자동으로 확인하고, 켜기→단축키 실행→미리알림 반영까지 이어지는 전체 흐름은 사용자가 실제 키보드로 확인해야 한다.

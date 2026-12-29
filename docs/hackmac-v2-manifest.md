@@ -136,6 +136,7 @@
 |---|---|---|
 | `popup` | 선택(2부터 여러 개·번호로 받기)·입력·확인·날짜 | `hackmac-popup`, `PopupRequest` |
 | `tray` | 메뉴바에 글·아이콘·메뉴(`modules/tray/`, `electron/appTray.ts`) | 없음 |
+| `mac` | 다른 앱의 화면에서 찾기·누르기·글 넣기·읽기(`electron/macHost.ts`, `resources/native/mac-helper/`). macOS 15 이상 | 없음 |
 | `notify` | 배너 알림 | (osascript `display notification` 대체) |
 | `hotkey` | — (트리거로만 씀, 능력으로 안 부름) | `hotkeys.ts` |
 | `schedule` | — (트리거로만) | 없음 |
@@ -153,7 +154,8 @@
 |---|---|
 | `network` | 접속하는 호스트 목록. `["*"]`는 "아무 데나"이고 설치 화면에 경고로 보인다 |
 | `automation` | osascript로 제어하는 앱 이름 목록(`"Reminders"` 등). 능력 헬퍼를 쓰면 능력 선언이 대신 밝힌다 |
-| `accessibility` | 손쉬운 사용 필요 여부 |
+| `control`, `screen` | 능력 `mac`으로 누르고 글을 넣을 앱 / 창을 찍어 글자를 읽을 앱(번들 id 목록, 없어도 됨). 이것만은 도우미가 실제로 막는다 |
+| `accessibility` | 손쉬운 사용 필요 여부. 옛 앱에만 남아 있다. 새 앱은 `mac`을 쓴다(검증 게이트가 막는다) |
 | `fullDiskAccess` | 전체 디스크 접근 필요 여부 |
 
 제작 모듈의 검증 게이트가 스크립트를 훑어 선언과 실제가 맞는지 본다(`tell application "X"`가 있는데 `automation`에 X가 없으면 실패).

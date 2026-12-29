@@ -20,6 +20,7 @@ HackMac 앱은 **이 목록에 있는 것과 macOS 기본 도구만** 쓴다. �
 |---|---|---|
 | `popup` | 2 | `"$HACKMAC_POPUP" select\|prompt\|confirm\|date ...` — HackMac 디자인의 선택·입력·확인·날짜 창. 값은 표준 출력, 취소는 종료 코드 1 |
 | `tray` | 1 | `"$HACKMAC_TRAY" set ...` — 메뉴바에 이 앱의 아이콘·짧은 글자를 늘 띄우고, 누르면 메뉴가 열린다. 앱당 하나 |
+| `mac` | 1 | `"$HACKMAC_MAC" find\|press\|set\|key\|read ...` — 다른 앱의 화면에서 버튼·입력칸을 찾아 누르고, 글을 넣고, 창의 글자를 읽는다(OCR). **macOS 15 이상** |
 
 `popup` 사용법:
 
@@ -60,6 +61,33 @@ for n in ${(f)picked}; do echo "종료: ${ids[$n]}"; done
 - 메뉴 안에 입력칸·체크박스는 못 넣는다. 검색처럼 글자를 받아야 하면 항목을 눌렀을 때 `popup`을 띄운다.
 - 여러 값을 번갈아 보여 주는 것은 `resident`가 몇 초마다 `set`을 부르면 된다.
 
+`mac` 사용법(결과는 JSON. `--app`은 번들 id):
+
+```
+"$HACKMAC_MAC" windows [--app A]                       창 목록
+"$HACKMAC_MAC" find  --app A [--role button] [--title "저장"] [--contains "저"] [--window "창 제목"] [--limit N] [--id]
+"$HACKMAC_MAC" wait  --app A …(find와 같음) [--timeout 초] [--gone]    나타날(사라질) 때까지 기다린다
+"$HACKMAC_MAC" press 번호            누르기          "$HACKMAC_MAC" set 번호 "글"     입력칸 채우기
+"$HACKMAC_MAC" front --app A         맨 앞으로       "$HACKMAC_MAC" key --app A cmd+s 단축키(맨 앞일 때만)
+"$HACKMAC_MAC" type  --app A "글"    글자 치기(맨 앞일 때만)
+"$HACKMAC_MAC" read  --app A [--text]                  창을 찍어 글자와 자리를 읽는다
+"$HACKMAC_MAC" click --app A --x N --y N               창 왼쪽 위에서 잰 자리를 누른다
+```
+
+- `--id`를 붙이면 찾은 첫 번호만, `--text`를 붙이면 글자만 한 줄씩 나온다. 종료 코드: 0 됨 · 1 못 찾음/못 함 · 2 잘못 부름 · 3 허락·권한 없음 · 4 사용자가 멈춤.
+- `find`·`press`를 먼저 쓰고, 안 되면 `read`로 글자를 찾아 `click`한다. 좌표를 코드에 박지 않는다.
+- 대상 앱은 켜져 있어야 한다. `open -b 번들id`로 켜고 `wait`로 기다린다.
+- 대상을 선언에 하나씩 적는다: 누르기·글 넣기는 `permissions.control`, `read`는 `permissions.screen`. 켤 때 사용자가 허락하고, 처음 한 번은 손쉬운 사용(과 화면 기록) 권한을 켜야 한다. "모든 앱"은 안 된다.
+- **안 되는 대상**: 시스템 설정, 암호 관리 앱, 터미널류, 단축어·자동화 앱, HackMac. 암호칸은 읽지도 채우지도 않는다.
+- 조작은 한 번에 앱 하나만 한다. 사용자는 ⌃⌥⎋로 언제든 멈춘다.
+- AppleScript 명령이 있는 앱(미리알림·메모·Finder 등)은 그쪽이 더 튼튼하다. `mac`은 그런 명령이 없을 때 쓴다.
+
+```
+open -b com.example.app
+id=$("$HACKMAC_MAC" wait --app com.example.app --role button --title "내보내기" --timeout 10 --id) || { echo "내보내기 버튼을 못 찾음"; exit 1; }
+"$HACKMAC_MAC" press "$id"
+```
+
 ## 스크립트가 받는 환경
 
 - `$HACKMAC_APP_DIR` 앱 패키지 폴더(읽기 전용으로 취급), `$HACKMAC_DATA_DIR` 앱 데이터 폴더(여기에만 쓴다)
@@ -78,10 +106,10 @@ for n in ${(f)picked}; do echo "종료: ${ids[$n]}"; done
 - Apple 앱 자동화: 미리알림·캘린더·메모·Finder·Music·Safari 등 `tell application "…"`(처음 쓸 때 macOS 권한 승인 창이 뜬다 — 선언의 `permissions.automation`에 적는다)
 - 웹에서 데이터 받기: `curl`(선언의 `permissions.network`에 주소를 적는다)
 - 파일·클립보드·화면 캡처·소리·말하기·단축어 실행
-- 키 입력 흉내: `tell application "System Events" to keystroke …` — 손쉬운 사용 권한이 필요하다(`permissions.accessibility: true`, `automation`에 "System Events")
+- 다른 앱의 버튼 누르기·글 넣기·단축키 치기·화면 글자 읽기: 능력 `mac`. `System Events`의 `keystroke`·`click`은 **안 된다**(HackMac에는 손쉬운 사용 권한이 없다)
 
 ## 아직 없는 것(지금은 만들 수 없다)
 
 - 화면 위에 떠 있는 사용자 정의 창·위젯(팝업 4종과 메뉴바 메뉴 말고는 없음)
-- 마우스 클릭 흉내, 다른 앱 화면 읽기
-- 이미지 인식·OCR, PDF 내용 읽기, 앱 실행 중의 AI 호출
+- 선언하지 않은 앱이나 화면 전체를 읽고 누르기, 마우스 끌기
+- 그림 파일의 글자 읽기(OCR은 `mac`의 `read`로 앱 창만), PDF 내용 읽기, 앱 실행 중의 AI 호출

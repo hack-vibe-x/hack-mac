@@ -10,6 +10,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Trigger } from '../../shared/manifest.ts';
 import { startExecLog } from './execlog.ts';
@@ -72,6 +73,8 @@ const buildEnv = (ctx: RunContext): NodeJS.ProcessEnv => ({
   ...process.env,
   // 스크립트마다 ~/.zshenv가 먼저 돌지 않게 한다(다른 프로그램이 거기 넣은 코드가 HackMac의 자식으로 돈다). 늘 비어 있고 root만 쓰는 폴더다
   ZDOTDIR: '/var/empty',
+  // zsh가 heredoc(osascript <<EOF)을 잠깐 적는 곳. 기본값은 /tmp다
+  TMPPREFIX: join(tmpdir(), 'zsh'),
   HACKMAC_APP_DIR: ctx.appDir,
   HACKMAC_DATA_DIR: ctx.dataDir,
   ...Object.fromEntries(Object.entries(ctx.settings).map(([k, v]) => [`HACKMAC_SETTING_${envKey(k)}`, v])),
@@ -98,6 +101,8 @@ const lineSplitter = (onLine: (line: string) => void) => {
 export class Runner {
   private readonly o: Required<RunnerOptions>;
   private readonly residents = new Map<string, Resident>();
+  /** 지금 도는 스크립트: 프로세스 번호 → 앱. 스크립트는 새 세션으로 띄우므로 이 번호가 그 자손 모두의 세션 번호다 */
+  private readonly running = new Map<number, { appId: string; child: ChildProcess }>();
 
   constructor(options: RunnerOptions) {
     this.o = {
@@ -128,6 +133,7 @@ export class Runner {
       log.line(`실행 시작: ${trigger.script} (${trigger.kind})`);
       const started = Date.now();
       const child = spawnGroup(this.o.shell, script, ctx.dataDir, buildEnv(ctx));
+      this.track(ctx.appId, child);
       this.o.onEvent({ kind: 'run.start', appId: ctx.appId, script: trigger.script, pid: child.pid ?? null, logPath: log.path });
       let stdout = '';
       let stderr = '';
@@ -154,7 +160,7 @@ export class Runner {
   /** 상주 앱을 켠다. 이미 켜져 있으면 그대로 */
   startResident(ctx: RunContext, trigger: Extract<Trigger, { kind: 'resident' }>): void {
     if (this.residents.has(ctx.appId)) return;
-    const r = new Resident(ctx, trigger, this.o, () => this.residents.delete(ctx.appId));
+    const r = new Resident(ctx, trigger, this.o, () => this.residents.delete(ctx.appId), (c) => this.track(ctx.appId, c));
     this.residents.set(ctx.appId, r);
     r.spawnNow();
   }
@@ -165,6 +171,23 @@ export class Runner {
     if (!r) return;
     this.residents.delete(appId);
     await r.stop();
+  }
+
+  /** 그 세션이 어느 앱의 스크립트인가. 다른 프로그램은 남의 세션에 들어갈 수 없어 표(env)와 달리 훔칠 수 없다 */
+  appOfSession(session: number): string | null {
+    return this.running.get(session)?.appId ?? null;
+  }
+
+  /** 그 앱의 지금 도는 스크립트를 모두 끊는다. 상주는 다시 뜨므로 끄려면 stopResident를 쓴다 */
+  killApp(appId: string): void {
+    for (const r of this.running.values()) if (r.appId === appId) killGroup(r.child, 'SIGTERM');
+  }
+
+  private track(appId: string, child: ChildProcess): void {
+    const pid = child.pid;
+    if (pid === undefined) return;
+    this.running.set(pid, { appId, child });
+    child.once('exit', () => this.running.delete(pid));
   }
 
   isResidentRunning(appId: string): boolean {
@@ -190,6 +213,7 @@ class Resident {
     private readonly trigger: Extract<Trigger, { kind: 'resident' }>,
     private readonly o: Required<RunnerOptions>,
     private readonly onGaveUp: () => void,
+    private readonly onSpawn: (child: ChildProcess) => void,
   ) {}
 
   get alive(): boolean { return this.child !== null && this.child.exitCode === null && this.child.signalCode === null; }
@@ -213,6 +237,7 @@ class Resident {
     const started = Date.now();
     const child = spawnGroup(this.o.shell, script, this.ctx.dataDir, buildEnv(this.ctx));
     this.child = child;
+    this.onSpawn(child);
     this.o.onEvent({ kind: 'run.start', appId: this.ctx.appId, script: this.trigger.script, pid: child.pid ?? null, logPath: log.path });
     const outL = lineSplitter((l) => { if (l.trim() === HEARTBEAT_LINE) this.armHeartbeat(); else log.line(l); });
     const errL = lineSplitter((l) => log.line(`[stderr] ${l}`));

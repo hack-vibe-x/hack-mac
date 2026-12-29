@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountStore, configDirOf, defaultId } from './accounts.ts';
+import { accountEnv } from './cli.ts';
 import { copySession } from './session.ts';
 
 let tmp: string;
@@ -20,7 +21,7 @@ describe('AccountStore', () => {
     const s = new AccountStore(file, root);
     expect(s.list().map((a) => [a.id, a.vendor, a.configDir])).toEqual([['claude-default', 'claude', null], ['codex-default', 'codex', null]]);
     expect(s.activeId('claude')).toBe('claude-default');
-    expect(s.env('claude-default')).toEqual({});
+    expect(accountEnv('claude', s.get('claude-default')!.configDir)).toEqual({});
   });
 
   it('계정을 추가하면 계정마다 따로 설정 폴더가 생기고 환경변수가 그 폴더를 가리킨다', () => {
@@ -30,8 +31,8 @@ describe('AccountStore', () => {
     expect(existsSync(join(root, 'claude-2'))).toBe(true);
     const b = s.add('codex', '  회사 계정  ');
     expect(b).toMatchObject({ ok: true, account: { id: 'codex-2', label: '회사 계정' } });
-    expect(s.env('claude-2')).toEqual({ CLAUDE_CONFIG_DIR: join(root, 'claude-2') });
-    expect(s.env('codex-2')).toEqual({ CODEX_HOME: join(root, 'codex-2') });
+    expect(accountEnv('claude', s.get('claude-2')!.configDir)).toEqual({ CLAUDE_CONFIG_DIR: join(root, 'claude-2') });
+    expect(accountEnv('codex', s.get('codex-2')!.configDir)).toEqual({ CODEX_HOME: join(root, 'codex-2') });
   });
 
   it('한 회사에 최대 3개(기본 포함). 지우면 번호는 비어도 다시 만들 수 있다', () => {

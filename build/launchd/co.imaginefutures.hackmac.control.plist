@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  조작 도우미(resources/native/mac-helper). 다른 앱을 조작하는 앱을 처음 켤 때 등록하고(electron/macHost.ts), HackMac이 말을 걸 때만 뜬다.
+  launchd가 띄워야 macOS가 손쉬운 사용·화면 기록 권한을 HackMac이 아니라 도우미의 것으로 친다.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>co.imaginefutures.hackmac.control</string>
+  <key>BundleProgram</key>
+  <string>Contents/Library/Helpers/HackMac Control.app/Contents/MacOS/HackMac Control</string>
+  <key>MachServices</key>
+  <dict>
+    <key>co.imaginefutures.hackmac.control</key>
+    <true/>
+  </dict>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>co.imaginefutures.hackmac</string>
+  </array>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>

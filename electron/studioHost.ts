@@ -4,18 +4,16 @@
  *
  * 지금은 실행 서버와 같은 메인 프로세스에서 돈다. 계획서 5절의 `--role=studio` 분리와 엔진 지기(utilityProcess)는
  * 이 파일만 옮기면 되도록 모듈 쪽에 Electron 의존을 두지 않았다.
- *
- * HACKMAC_CLI_DIRS(콜론 구분)가 있으면 그 폴더에서만 CLI를 찾는다 — E2E가 가짜 CLI를 쓰게 하려는 것.
  */
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AccountStore, configDirOf } from '../modules/account/accounts';
+import { AccountStore } from '../modules/account/accounts';
 import { chooseEngine } from '../modules/account/choose';
 import { copySession } from '../modules/account/session';
-import { cliStatus, envFor, resolveBin, run, searchDirs, VENDORS, type Vendor } from '../modules/account/cli';
+import { cliStatus, envFor, run, VENDORS, type Vendor } from '../modules/account/cli';
 import { createLogins, fileLogger, type LoginView } from '../modules/account/login';
 import { createInstalls, type InstallView } from '../modules/prepare/install';
 import type { Platform } from '../modules/platform/platform';
@@ -33,8 +31,9 @@ import { readPackage } from '../modules/store/store';
 import { ThreadStore, type ThreadMeta } from '../modules/thread/thread';
 import { CAPABILITIES } from './platformHost';
 import type { AccountsView, AccountView, RecipeView, ThreadView, VendorView } from '../shared/studio';
+import { binFor, bringSession, cliDirs, envOf, installHome, sessionDirOf } from './engines';
 import { appLog, describeError } from './log';
-import { agentDocs, buildWrapperPath, nativeCliPath, popupStubPath, trayStubPath } from './paths';
+import { agentDocs, buildWrapperPath, macStubPath, nativeCliPath, popupStubPath, trayStubPath } from './paths';
 
 const VENDOR_NAME: Record<Vendor, string> = { claude: 'Claude', codex: 'Codex' };
 
@@ -46,9 +45,6 @@ const macosVersion = (): string => {
     return `Darwin ${os.release()}`;
   }
 };
-
-const cliDirs = (): string[] => (process.env.HACKMAC_CLI_DIRS ? process.env.HACKMAC_CLI_DIRS.split(path.delimiter).filter(Boolean) : searchDirs());
-const binFor = (v: Vendor): string | null => resolveBin(v, cliDirs());
 
 const broadcast = (channel: string, payload: unknown): void => {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
@@ -82,6 +78,10 @@ export function startStudio(platform: Platform): StudioHandle {
   const threads = new ThreadStore(path.join(app.getPath('userData'), 'threads'));
   const logins = createLogins({ spawn, bin: binFor, log: fileLogger(path.join(app.getPath('logs'), 'accounts')) });
   const accounts = new AccountStore(path.join(app.getPath('userData'), 'accounts.json'), path.join(app.getPath('userData'), 'accounts'));
+  for (const t of threads.list()) {
+    const a = t.vendor === 'codex' && t.session ? accounts.get(t.account ?? accounts.activeId('codex')) : null;
+    if (a) bringSession(a, t.session!);
+  }
   // 계정마다 마지막으로 확인한 상태(id → 상태). 로그인·설치·계정 추가가 끝날 때마다 다시 확인한다
   let statuses: Map<string, VendorView> | null = null;
   const NONE: VendorView = { loggedIn: false, email: null, plan: null, method: null, identity: null, installed: false };
@@ -89,8 +89,9 @@ export function startStudio(platform: Platform): StudioHandle {
   const accountsLog = fileLogger(path.join(app.getPath('logs'), 'accounts'));
   const installs = createInstalls({
     spawn,
-    home: os.homedir(),
+    home: installHome(),
     binDirs: cliDirs,
+    find: binFor,
     scripts: Object.fromEntries(VENDORS.flatMap((v) => (process.env[`HACKMAC_INSTALL_SCRIPT_${v.toUpperCase()}`] ? [[v, process.env[`HACKMAC_INSTALL_SCRIPT_${v.toUpperCase()}`]!]] : []))),
     log: (v, text) => accountsLog(`install-${v}`, text),
   });
@@ -99,7 +100,7 @@ export function startStudio(platform: Platform): StudioHandle {
     const entries = await Promise.all(
       accounts.list().map(async (a) => {
         try {
-          const r = await cliStatus(a.vendor, accounts.env(a.id), { bin: binFor, run });
+          const r = await cliStatus(a.vendor, envOf(a), { bin: binFor, run });
           return [a.id, { ...(r.status ?? NONE), installed: r.installed }] as const;
         } catch (err) {
           appLog.warn('studio', `${a.id} 상태 확인 실패: ${describeError(err)}`);
@@ -147,11 +148,11 @@ export function startStudio(platform: Platform): StudioHandle {
     const a = accounts.get(accountId);
     if (!a || a.vendor !== v || !statuses?.get(accountId)?.loggedIn) return null;
     const bin = binFor(v);
-    return bin ? { bin, env: envFor(bin, accounts.env(accountId)) } : null;
+    return bin ? { bin, env: envFor(bin, envOf(a)) } : null;
   };
 
   // ── 제작(4단계) ──────────────────────────────
-  for (const f of [buildWrapperPath(), nativeCliPath(), popupStubPath(), trayStubPath()]) {
+  for (const f of [buildWrapperPath(), nativeCliPath(), popupStubPath(), trayStubPath(), macStubPath()]) {
     try { chmodSync(f, 0o755); } catch (err) { appLog.warn('studio', `실행 권한 설정 실패: ${f} — ${describeError(err)}`); }
   }
   const docs = agentDocs();
@@ -353,7 +354,7 @@ export function startStudio(platform: Platform): StudioHandle {
       const from = accounts.get(fromId);
       const to = accounts.get(toId);
       if (!from || !to) return { ok: false, detail: '계정을 찾을 수 없어요' };
-      const r = copySession(vendor, configDirOf(from), configDirOf(to), session);
+      const r = copySession(vendor, sessionDirOf(from), sessionDirOf(to), session);
       appLog.info('studio', `세션 복사 ${fromId} → ${toId}: ${r.ok ? r.copied.join(', ') : r.detail}`);
       return r.ok ? { ok: true } : { ok: false, detail: r.detail };
     },
@@ -404,7 +405,7 @@ export function startStudio(platform: Platform): StudioHandle {
     const a = accounts.get(String(accountId));
     if (!a) return { state: 'failed', url: null, needsCode: false, output: '없는 계정이에요' };
     // CLI가 브라우저를 직접 연다. 안 열렸을 때만 화면의 주소 버튼을 누른다
-    return logins.start(a.id, a.vendor, accounts.env(a.id), (ok) => {
+    return logins.start(a.id, a.vendor, envOf(a), (ok) => {
       appLog.info('studio', `${a.id} 로그인 ${ok ? '성공' : '실패'}`);
       void changed();
     });

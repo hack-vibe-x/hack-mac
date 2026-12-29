@@ -1,9 +1,11 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import { requestPopup } from './popupWindow';
-import { nativeCliPath, popupSocketPath, popupWrapperPath, trayWrapperPath } from './paths';
+import { macWrapperPath, nativeCliPath, popupSocketPath, popupWrapperPath, trayWrapperPath } from './paths';
 import { appLog, describeError } from './log';
 import type { PopupRequest, PopupResult } from '../shared/types';
+import type { MacHost } from './macHost';
+import type { MacReply } from '../shared/mac';
 import type { TrayHub, TrayReply } from '../modules/tray/tray';
 
 /**
@@ -22,6 +24,8 @@ import type { TrayHub, TrayReply } from '../modules/tray/tray';
 let server: net.Server | null = null;
 /** 같은 소켓으로 메뉴바 요청(`kind: "tray"`, resources/bin/hackmac-tray)도 받는다 */
 let trays: TrayHub | null = null;
+/** 다른 앱을 조작하는 요청(`kind: "mac"`, resources/bin/hackmac-mac)도 */
+let mac: MacHost | null = null;
 
 function chmodExecutable(filePath: string): void {
   try {
@@ -31,8 +35,10 @@ function chmodExecutable(filePath: string): void {
   }
 }
 
-export function startPopupServer(trayHub: TrayHub): void {
+export function startPopupServer(trayHub: TrayHub, macHost: MacHost): void {
   trays = trayHub;
+  mac = macHost;
+  chmodExecutable(macWrapperPath());
   chmodExecutable(trayWrapperPath());
   chmodExecutable(popupWrapperPath());
   chmodExecutable(nativeCliPath());
@@ -80,10 +86,10 @@ export function startPopupServer(trayHub: TrayHub): void {
 }
 
 async function handleRequest(line: string, socket: net.Socket): Promise<void> {
-  let result: PopupResult | TrayReply;
+  let result: PopupResult | TrayReply | MacReply;
   try {
-    const req = JSON.parse(line) as PopupRequest | { kind: 'tray' };
-    result = req.kind === 'tray' ? trays!.handle(req) : await requestPopup(req);
+    const req = JSON.parse(line) as PopupRequest | { kind: 'tray' } | { kind: 'mac' };
+    result = req.kind === 'tray' ? trays!.handle(req) : req.kind === 'mac' ? await mac!.handle(req, socket) : await requestPopup(req);
   } catch (err) {
     appLog.error('popup-server', `요청 처리 실패: ${describeError(err)}`);
     result = { ok: false, value: null };
