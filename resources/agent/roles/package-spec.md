@@ -49,7 +49,9 @@ manifest.json 예시(이 모양 그대로, 값만 바꾼다):
 - 사용자에게 고르기·입력·확인을 받을 때는 osascript `display dialog`·`choose from list`를 쓰지 않고 `"$HACKMAC_POPUP" select|prompt|confirm|date`를 쓴다. 정보만 보여 주는 배너는 `display notification` 그대로.
 - 판단 지점마다(입력값, 조회 결과 개수, 고른 분기) `echo`로 남긴다(AppleScript 안에서는 `log`). 실행 로그에 자동으로 담긴다.
 - 1회 실행은 5분 안에 끝낸다. 상주(resident)는 `heartbeat`초 안에 `echo HACKMAC_HEARTBEAT`를 계속 보낸다.
-- 능력 목록에 없는 것을 흉내 내지 않는다(메뉴바 아이콘, 떠 있는 창 등).
+- 능력 목록에 없는 것을 흉내 내지 않는다(떠 있는 창 등).
+- 메뉴바를 쓰면 `capabilities`에 `"tray": ">=1"`을 적는다. 누를 수 있는 항목(`--item`)이 있으면 `{ "kind": "action", "script": "scripts/action.sh", "name": "메뉴 동작" }` 트리거를 두고, 그 스크립트가 `$HACKMAC_ACTION`으로 무엇을 눌렀는지 가른다. 모르는 값이면 기록하고 끝낸다.
+- 값을 못 가져왔으면 메뉴바에 옛 값을 그대로 두지 않는다. 못 가져왔다고 표시한다(예: `--title "–"`와 `--info "시세를 못 받았어요"`).
 
 ## 시험 (checks/)
 
@@ -57,6 +59,7 @@ manifest.json 예시(이 모양 그대로, 값만 바꾼다):
 - 인터넷 접속이나 다른 앱 자동화가 있는 앱은 실패 경로 시험 `checks/E<번호>-<이름>.sh`가 하나 이상 있어야 한다(접속 실패·빈 결과·필수 설정이 빔).
 - 검증 게이트는 시험을 **빈 가짜 홈**, **PATH=/usr/bin:/bin:/usr/sbin:/sbin**, `HACKMAC_CHECK=1`로 돌린다. `$HACKMAC_POPUP`은 창을 띄우지 않는 가짜다: select는 첫 항목(또는 `HACKMAC_STUB_SELECT`), prompt는 기본값(또는 `HACKMAC_STUB_PROMPT`), confirm은 확인(`HACKMAC_STUB_CONFIRM=cancel`이면 취소), `HACKMAC_STUB_CANCEL=1`이면 무엇이든 취소.
 - **시험은 실제 앱(캘린더·미리알림 등)을 건드리지 않는다**(시험 스크립트에 osascript 금지 — 사용자 데이터를 지키려는 것). 그래서 앱 스크립트를 "데이터 가져오기(osascript)"와 "판단·가공(순수 zsh)"으로 나누고, 판단·가공 부분을 시험한다. 앱 스크립트는 `$HACKMAC_CHECK`가 1이면 실제 앱 대신 가짜 입력 파일(`$HACKMAC_DATA_DIR`에 시험이 만들어 둔 것)을 읽게 하는 식으로 짠다.
+- `$HACKMAC_TRAY`도 가짜다. 지금 메뉴바에 보일 내용을 `$HACKMAC_DATA_DIR/tray-stub.txt`에 한 줄씩 남긴다(`title=3`, `item stop-1 종료`, `submenu 서버`, `end`, `info …`, `separator`). 시험은 이 파일의 값을 본다. 메뉴를 누른 것은 `HACKMAC_ACTION=stop-1 zsh "$HACKMAC_APP_DIR/scripts/action.sh"`로 흉내 낸다.
 - 자동으로 확인할 수 없는 요구사항(실제 알림이 뜨는지, 특정 시각에 도는지)은 `req … --manual "이유"`로 표시한다. 그래도 그 요구사항의 판단 부분은 시험한다.
 
 ## macOS에서 겪은 함정

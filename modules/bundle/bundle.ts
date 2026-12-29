@@ -112,6 +112,8 @@ export interface BundlePreview {
   /** 이미 설치된 같은 앱의 선언 버전. 없으면 null(새로 설치) */
   installedVersion: string | null;
   triggers: { hotkeys: number; resident: boolean; schedules: number; login: boolean };
+  /** 메뉴바에 자기 항목을 띄우나 */
+  menubar: boolean;
   permissions: AppManifest['permissions'];
   secrets: string[];
   settings: string[];
@@ -158,6 +160,7 @@ export function preview(bytes: Buffer, ctx: PreviewContext): PreviewResult {
         signed: m.author.signature !== null,
         installedVersion: ctx.installedVersion(m.id),
         triggers: { hotkeys: t.filter((x) => x.kind === 'hotkey').length, resident: t.some((x) => x.kind === 'resident'), schedules: t.filter((x) => x.kind === 'schedule').length, login: t.some((x) => x.kind === 'login') },
+        menubar: m.capabilities.tray !== undefined,
         permissions: m.permissions,
         secrets: m.secrets.map((s) => s.label),
         settings: m.settings.map((s) => s.label),

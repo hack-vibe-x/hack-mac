@@ -97,11 +97,12 @@ modules/bundle/          ─ .hackapp 꾸러미: 묶기(pack)·검증하며 풀�
 modules/prepare/         ─ CLI 자동 설치(공식 설치 스크립트, 설치기에 기존 PATH를 안 보여 줌)
 modules/build/           ─ 제작: gate(검증 게이트, 서비스 기준 S2·S5·S7 포함)·progress(진행 기록)·inbox(에이전트↔HackMac 파일 통로)·evaluate(별도 역할 평가)·builder(스레드별 제작, handoff)·agent(지시·격리 설정)
                            pipeline(전문 담당 오케스트레이터: 채점→설계→실험→개발→카피→시험→[게이트→감사]→보완 최대 3번→설치)·roles(역할 정의·프롬프트)·rubric(일하기 전 채점표)·audit(다른 회사 엔진의 목표 달성 감사)·experiment(후보를 격리된 곳에서 돌려 재기)
+modules/tray/            ─ 앱의 메뉴바 항목(능력 `tray`): 앱별 표·칸 검증·상태. 그리기는 electron/appTray.ts, 요청은 팝업과 같은 소켓. 메뉴를 누르면 `action` 트리거가 $HACKMAC_ACTION으로 돈다
 modules/knowledge/       ─ 배운 것 쌓기(lessons.jsonl): 보완으로 고친 함정·끝내 막힌 방법·사용자 취향. 모든 담당 프롬프트와 요구 정리 담당 지시에 붙는다
 modules/settings/values.ts ─ 앱 설정값 검증·기본값·time→cron(설정 화면·스크립트 env·스케줄이 같은 규칙)
 modules/secrets/         ─ 앱 비밀값(safeStorage 암호화, 못 쓰면 저장 거절)
 resources/agent/         ─ 요구 정리 담당 지시(builder.md: 질문으로 기준 캐내기 → req --accept → handoff)·유지보수 팀(maintainer.md)·능력 목록(capabilities.md)·roles/(전문 담당 지시와 공통 package-spec.md). 능력을 추가하면 capabilities.md도 고친다
-resources/bin/hackmac-build ─ 에이전트가 부르는 제작 명령. hackmac-popup-stub은 게이트가 시험을 돌릴 때 쓰는 가짜 팝업
+resources/bin/hackmac-build ─ 에이전트가 부르는 제작 명령. hackmac-popup-stub·hackmac-tray-stub은 게이트가 시험을 돌릴 때 쓰는 가짜
 electron/studioHost.ts   ─ 계정·스레드·채팅·제작 IPC. 지금은 실행 서버와 같은 메인 프로세스에서 돈다(--role=studio 분리는 이 파일만 옮기면 됨)
 src/studio/              ─ 첫 실행 엔진 선택·로그인(Onboarding), 스레드 화면(왼쪽 단계 + 오른쪽 채팅)
 shared/manifest.ts       ─ v2 앱 선언 타입과 검증

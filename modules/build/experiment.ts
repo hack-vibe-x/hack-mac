@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExperimentResult } from './progress.ts';
+import { stubEnv } from './gate.ts';
 
 export interface ExperimentSpec { question: string; criterion: string; maxMs: number; candidates: { name: string; script: string }[] }
 
@@ -79,7 +80,7 @@ export async function runExperiment(spec: ExperimentSpec, o: { pkgDir: string | 
       mkdirSync(data, { recursive: true });
       const env: Record<string, string> = {
         HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'ko_KR.UTF-8', TMPDIR: join(sandbox, 'tmp'),
-        HACKMAC_DATA_DIR: data, HACKMAC_POPUP: o.popupStub, HACKMAC_CHECK: '1', ...(o.pkgDir ? { HACKMAC_APP_DIR: o.pkgDir } : {}),
+        HACKMAC_DATA_DIR: data, ...stubEnv(o.popupStub), HACKMAC_CHECK: '1', ...(o.pkgDir ? { HACKMAC_APP_DIR: o.pkgDir } : {}),
       };
       const times: number[] = [];
       let ok = true;

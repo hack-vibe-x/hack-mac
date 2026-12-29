@@ -34,7 +34,7 @@ import { ThreadStore, type ThreadMeta } from '../modules/thread/thread';
 import { CAPABILITIES } from './platformHost';
 import type { AccountsView, AccountView, RecipeView, ThreadView, VendorView } from '../shared/studio';
 import { appLog, describeError } from './log';
-import { agentDocs, buildClientJsPath, buildWrapperPath, popupStubPath } from './paths';
+import { agentDocs, buildClientJsPath, buildWrapperPath, popupStubPath, trayStubPath } from './paths';
 
 const VENDOR_NAME: Record<Vendor, string> = { claude: 'Claude', codex: 'Codex' };
 
@@ -151,7 +151,7 @@ export function startStudio(platform: Platform): StudioHandle {
   };
 
   // ── 제작(4단계) ──────────────────────────────
-  for (const f of [buildWrapperPath(), buildClientJsPath(), popupStubPath()]) {
+  for (const f of [buildWrapperPath(), buildClientJsPath(), popupStubPath(), trayStubPath()]) {
     try { chmodSync(f, 0o755); } catch (err) { appLog.warn('studio', `실행 권한 설정 실패: ${f} — ${describeError(err)}`); }
   }
   const docs = agentDocs();

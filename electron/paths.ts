@@ -32,6 +32,18 @@ export function popupClientJsPath(): string {
   return path.join(binDir(), 'hackmac-popup-client.cjs');
 }
 
+/** 앱이 메뉴바 항목을 바꿀 때 부르는 `hackmac-tray`(zsh)와 그 Node 클라이언트 */
+export function trayWrapperPath(): string {
+  return path.join(binDir(), 'hackmac-tray');
+}
+export function trayClientJsPath(): string {
+  return path.join(binDir(), 'hackmac-tray-client.cjs');
+}
+/** 게이트가 $HACKMAC_TRAY 자리에 넣는 가짜. modules/build/gate.ts의 stubEnv가 팝업 가짜 옆에서 찾는다 */
+export function trayStubPath(): string {
+  return path.join(binDir(), 'hackmac-tray-stub');
+}
+
 /** 제작 에이전트가 부르는 `hackmac-build`(zsh)와 그 Node 클라이언트 */
 export function buildWrapperPath(): string {
   return path.join(binDir(), 'hackmac-build');

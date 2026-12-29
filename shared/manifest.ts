@@ -19,7 +19,9 @@ export type ResidentTrigger = { kind: 'resident'; script: string; heartbeat: num
 export type ScheduleTrigger = { kind: 'schedule'; script: string; name: string; cron?: string; every?: number; atSetting?: string; everyMinutesSetting?: string };
 export type LoginTrigger = { kind: 'login'; script: string; name: string };
 export type EventTrigger = { kind: 'event'; script: string; on: string };
-export type Trigger = HotkeyTrigger | ResidentTrigger | ScheduleTrigger | LoginTrigger | EventTrigger;
+/** 사용자가 HackMac이 그린 화면(메뉴바 메뉴)에서 무언가를 눌렀을 때 1회 실행. 무엇을 눌렀는지는 $HACKMAC_ACTION. 앱당 하나 */
+export type ActionTrigger = { kind: 'action'; script: string; name: string };
+export type Trigger = HotkeyTrigger | ResidentTrigger | ScheduleTrigger | LoginTrigger | EventTrigger | ActionTrigger;
 
 /** time: 24시간 "HH:MM" */
 export type SettingType = 'string' | 'number' | 'boolean' | 'list' | 'choice' | 'time';
@@ -100,7 +102,7 @@ const checkCopy = (errors: string[], field: string, v: unknown, required: boolea
   for (const [i, s] of v.entries()) if (LITERAL_HOTKEY_RE.test(s)) errors.push(`${field}[${i}]: 키 조합을 직접 쓰지 말고 {hotkey:<key>}를 쓸 것`);
 };
 
-const checkTrigger = (errors: string[], i: number, t: unknown, hotkeyKeys: Set<string>, state: { resident: number }): void => {
+const checkTrigger = (errors: string[], i: number, t: unknown, hotkeyKeys: Set<string>, state: { resident: number; action: number }): void => {
   const at = `triggers[${i}]`;
   if (!isObj(t)) return void errors.push(`${at}: 객체여야 함`);
   if (!isPackagePath(t.script)) errors.push(`${at}.script: 패키지 안 상대경로여야 함`);
@@ -132,6 +134,10 @@ const checkTrigger = (errors: string[], i: number, t: unknown, hotkeyKeys: Set<s
     }
     case 'login':
       if (!isStr(t.name)) errors.push(`${at}.name: 필수`);
+      return;
+    case 'action':
+      if (!isStr(t.name)) errors.push(`${at}.name: 필수`);
+      if (++state.action > 1) errors.push(`${at}: action은 앱당 하나(무엇을 눌렀는지는 $HACKMAC_ACTION으로 가른다)`);
       return;
     case 'event':
       if (!isStr(t.on)) errors.push(`${at}.on: 필수`);
@@ -197,7 +203,7 @@ export const parseManifest = (raw: unknown): ManifestResult => {
   if (!Array.isArray(m.triggers) || m.triggers.length === 0) errors.push('triggers: 하나 이상');
   else {
     const hotkeyKeys = new Set<string>();
-    const state = { resident: 0 };
+    const state = { resident: 0, action: 0 };
     m.triggers.forEach((t, i) => checkTrigger(errors, i, t, hotkeyKeys, state));
   }
 

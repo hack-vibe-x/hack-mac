@@ -1,0 +1,18 @@
+#!/bin/zsh
+# 앱이 메뉴바의 자기 항목을 바꿀 때 부른다. 그리는 것은 HackMac이다(modules/tray/tray.ts, electron/appTray.ts).
+#
+#   "$HACKMAC_TRAY" set [--icon 📈] [--title "71,500 ▲1.2%"] [--tooltip T] [메뉴…]
+#     메뉴(적은 순서대로):
+#       --item ID "글자"      누르면 action 트리거의 스크립트가 $HACKMAC_ACTION=ID로 돈다
+#       --info "글자"         누를 수 없는 안내 줄
+#       --separator           가르는 줄
+#       --submenu "글자" … --end   하위 메뉴(한 단계)
+#   "$HACKMAC_TRAY" clear
+#
+# set은 늘 전체를 바꾼다. 메뉴를 빼고 부르면 메뉴도 비워진다.
+# 종료 코드: 0 반영됨 · 1 HackMac이 거절함 · 2 잘못 부름
+if [[ -z "$HACKMAC_ELECTRON_BIN" || -z "$HACKMAC_APP_TOKEN" || -z "$HACKMAC_TRAY_CLIENT_JS" ]]; then
+  echo "hackmac-tray: manifest의 capabilities에 tray를 적은, 켜져 있는 앱의 스크립트에서만 쓸 수 있어요" >&2
+  exit 2
+fi
+exec env ELECTRON_RUN_AS_NODE=1 "$HACKMAC_ELECTRON_BIN" "$HACKMAC_TRAY_CLIENT_JS" "$@"

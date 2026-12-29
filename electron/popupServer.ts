@@ -1,9 +1,10 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import { requestPopup } from './popupWindow';
-import { popupClientJsPath, popupSocketPath, popupWrapperPath } from './paths';
+import { popupClientJsPath, popupSocketPath, popupWrapperPath, trayClientJsPath, trayWrapperPath } from './paths';
 import { appLog, describeError } from './log';
 import type { PopupRequest, PopupResult } from '../shared/types';
+import type { TrayHub, TrayReply } from '../modules/tray/tray';
 
 /**
  * 서비스 스크립트(zsh, `/bin/zsh`로 실행됨)가 선택/입력 팝업을 그리려면
@@ -20,6 +21,8 @@ import type { PopupRequest, PopupResult } from '../shared/types';
  * JSON.stringify/parse로 처리한다.
  */
 let server: net.Server | null = null;
+/** 같은 소켓으로 메뉴바 요청(`kind: "tray"`, resources/bin/hackmac-tray)도 받는다 */
+let trays: TrayHub | null = null;
 
 function chmodExecutable(filePath: string): void {
   try {
@@ -29,7 +32,10 @@ function chmodExecutable(filePath: string): void {
   }
 }
 
-export function startPopupServer(): void {
+export function startPopupServer(trayHub: TrayHub): void {
+  trays = trayHub;
+  chmodExecutable(trayWrapperPath());
+  chmodExecutable(trayClientJsPath());
   chmodExecutable(popupWrapperPath());
   chmodExecutable(popupClientJsPath());
 
@@ -76,10 +82,10 @@ export function startPopupServer(): void {
 }
 
 async function handleRequest(line: string, socket: net.Socket): Promise<void> {
-  let result: PopupResult;
+  let result: PopupResult | TrayReply;
   try {
-    const req = JSON.parse(line) as PopupRequest;
-    result = await requestPopup(req);
+    const req = JSON.parse(line) as PopupRequest | { kind: 'tray' };
+    result = req.kind === 'tray' ? trays!.handle(req) : await requestPopup(req);
   } catch (err) {
     appLog.error('popup-server', `요청 처리 실패: ${describeError(err)}`);
     result = { ok: false, value: null };

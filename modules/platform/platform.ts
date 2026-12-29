@@ -31,14 +31,18 @@ export interface PlatformOptions {
   paths: { apps: string; logs: string; ledger: string; settings: string };
   /** 이 HackMac이 가진 능력(이름 → 버전) */
   capabilities: Record<string, number>;
-  /** 능력이 스크립트에 주는 env(HACKMAC_POPUP 등). 켤 때마다 다시 묻는다 */
-  capabilityEnv: () => Record<string, string>;
+  /** 능력이 스크립트에 주는 env(HACKMAC_POPUP 등). 실행할 때마다 다시 묻는다 */
+  capabilityEnv: (appId: string, manifest: AppManifest) => Record<string, string>;
   hotkeys: HotkeyPort;
   hackmacVersion: string;
   /** 단축키 실행의 앞뒤(실행 중 표시, 실패 알림). 호출자가 화면을 그린다 */
   hooks?: {
     onHotkeyRunStart?: (appId: string, trigger: Extract<Trigger, { kind: 'hotkey' }>) => void;
     onHotkeyRunEnd?: (appId: string, trigger: Extract<Trigger, { kind: 'hotkey' }>, result: RunResult) => void;
+    onActionRunEnd?: (appId: string, trigger: Extract<Trigger, { kind: 'action' }>, action: string, result: RunResult) => void;
+    /** 앱이 켜졌다 / 꺼졌다(메뉴바 항목을 붙이고 뗀다) */
+    onAppEnabled?: (appId: string, manifest: AppManifest) => void;
+    onAppDisabled?: (appId: string) => void;
   };
   /** 비밀값 보관(암호화). 없으면 비밀값을 못 저장한다 */
   secrets?: SecretStore;
@@ -243,7 +247,7 @@ export class Platform {
   }
 
   private readonly problems = new Map<string, string[]>();
-  /** 지금 돌고 있는 단축키 트리거(appId/key) */
+  /** 지금 돌고 있는 단축키 트리거(appId/key)와 메뉴 동작(appId#action) */
   private readonly busy = new Set<string>();
 
   private fillCopy(m: AppManifest, appId: string, a: Assignments): AppManifest {
@@ -262,7 +266,7 @@ export class Platform {
     // 선언한 비밀값만 스크립트에 준다
     const all = this.o.secrets?.values(appId) ?? {};
     const secrets = Object.fromEntries(manifest.secrets.filter((d) => all[d.key] !== undefined).map((d) => [d.key, all[d.key]!]));
-    return { appId, appDir: this.store.currentDir(appId)!, dataDir: this.store.dataDir(appId), settings, secrets, env: this.o.capabilityEnv() };
+    return { appId, appDir: this.store.currentDir(appId)!, dataDir: this.store.dataDir(appId), settings, secrets, env: this.o.capabilityEnv(appId, manifest) };
   }
 
   /** 설정 화면용: 지금 값·기본값·바꿨는지, 비밀값은 들어 있는지만(값은 돌려주지 않는다) */
@@ -328,6 +332,23 @@ export class Platform {
     const l = this.live.get(appId);
     if (!l) return null;
     return this.runner.runOnce(this.context(appId, l.manifest), trigger);
+  }
+
+  /** 메뉴에서 고른 것을 실행한다. 같은 것을 끝나기 전에 또 누르면 버린다(단축키와 같은 규칙) */
+  async runAction(appId: string, action: string): Promise<RunResult | null> {
+    const l = this.live.get(appId);
+    const t = l?.manifest.triggers.find((x): x is Extract<Trigger, { kind: 'action' }> => x.kind === 'action');
+    const owner = `${appId}#${action}`;
+    if (!l || !t || this.busy.has(owner)) return null;
+    this.busy.add(owner);
+    try {
+      const ctx = this.context(appId, l.manifest);
+      const r = await this.runner.runOnce({ ...ctx, env: { ...ctx.env, HACKMAC_ACTION: action } }, t);
+      this.o.hooks?.onActionRunEnd?.(appId, t, action, r);
+      return r;
+    } finally {
+      this.busy.delete(owner);
+    }
   }
 
   enable(appId: string): EnableResult {
@@ -396,6 +417,7 @@ export class Platform {
     this.live.set(appId, { manifest: m, accelerators, schedules });
     this.problems.set(appId, problems);
     this.settings.update({ hotkeys: assigned, enabled: [...new Set([...s.enabled, appId])] });
+    this.o.hooks?.onAppEnabled?.(appId, m);
     this.ledger.append({ kind: 'app.enabled', appId, problems });
     this.ensureTicker();
     return { ok: true, problems };
@@ -405,6 +427,7 @@ export class Platform {
     const l = this.live.get(appId);
     if (!l) return;
     this.live.delete(appId);
+    this.o.hooks?.onAppDisabled?.(appId);
     this.problems.delete(appId);
     for (const a of l.accelerators) this.o.hotkeys.unregister(a);
     await this.runner.stopResident(appId);

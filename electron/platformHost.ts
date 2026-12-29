@@ -15,11 +15,13 @@ import type { RunResult } from '../modules/runner/runner';
 import { SecretStore } from '../modules/secrets/secrets';
 import { cleanupOldLogs } from './exec-log';
 import { appLog, describeError, serviceTag } from './log';
-import { popupClientJsPath, popupSocketPath, popupWrapperPath, servicesDir } from './paths';
+import { TrayHub } from '../modules/tray/tray';
+import { AppTrays } from './appTray';
+import { popupClientJsPath, popupSocketPath, popupWrapperPath, servicesDir, trayClientJsPath, trayWrapperPath } from './paths';
 import { hideRunningStatus, showRunningStatus } from './popupWindow';
 
 /** 이 HackMac이 가진 능력과 버전. 앱의 `capabilities: { popup: ">=1" }`가 여기와 맞춰진다 */
-export const CAPABILITIES: Record<string, number> = { popup: 1 };
+export const CAPABILITIES: Record<string, number> = { popup: 1, tray: 1 };
 
 const SETTINGS_FILE = 'settings.json';
 
@@ -65,7 +67,9 @@ function notifyFailure(name: string, r: RunResult): void {
   new Notification({ title: `⚠️ ${name} 실행에 실패했어요`, body }).show();
 }
 
-export function createPlatform(): Platform {
+export interface PlatformHost { platform: Platform; trays: TrayHub; appTrays: AppTrays }
+
+export function createPlatform(o: { openMain: () => void }): PlatformHost {
   const userData = app.getPath('userData');
   const paths = {
     apps: path.join(userData, 'apps'),
@@ -83,15 +87,26 @@ export function createPlatform(): Platform {
     decrypt: (cipher) => safeStorage.decryptString(cipher),
   });
 
-  const platform = new Platform({
+  const appTrays = new AppTrays({
+    onOpenMain: o.openMain,
+    onAction: (appId, action) => {
+      appLog.info('platform', `${serviceTag(appId)} 메뉴 실행: ${action}`);
+      void platform.runAction(appId, action);
+    },
+  });
+  const trays = new TrayHub(appTrays);
+
+  const platform: Platform = new Platform({
     paths,
     secrets,
     capabilities: CAPABILITIES,
-    capabilityEnv: () => ({
+    capabilityEnv: (appId, m) => ({
       HACKMAC_POPUP: popupWrapperPath(),
       HACKMAC_POPUP_SOCK: popupSocketPath(),
       HACKMAC_ELECTRON_BIN: process.execPath,
       HACKMAC_POPUP_CLIENT_JS: popupClientJsPath(),
+      // 선언한 앱에만 표를 준다. 없으면 hackmac-tray가 이유를 말하고 끝난다
+      ...(m.capabilities.tray ? { HACKMAC_TRAY: trayWrapperPath(), HACKMAC_TRAY_CLIENT_JS: trayClientJsPath(), HACKMAC_APP_TOKEN: trays.tokenFor(appId) } : {}),
     }),
     hotkeys: electronHotkeys,
     hackmacVersion: app.getVersion(),
@@ -105,7 +120,19 @@ export function createPlatform(): Platform {
         appLog.info('platform', `${serviceTag(appId)} 단축키 실행 완료: ${t.name} — 성공=${r.success} 코드=${r.code ?? '없음'} 로그=${r.logPath}`);
         notifyFailure(t.name, r);
       },
+      onActionRunEnd: (appId, t, action, r) => {
+        appLog.info('platform', `${serviceTag(appId)} 메뉴 실행 완료: ${action} — 성공=${r.success} 코드=${r.code ?? '없음'} 로그=${r.logPath}`);
+        notifyFailure(t.name, r);
+      },
+      onAppEnabled: (appId, m) => {
+        if (m.capabilities.tray) trays.attach(appId, m.name, m.icon);
+      },
+      onAppDisabled: (appId) => trays.detach(appId),
     },
+  });
+
+  platform.subscribe((e) => {
+    if (e.kind === 'resident.gaveup') trays.fail(e.appId, '여러 번 멈춰서 껐어요');
   });
 
   const bundled = platform.installBundledV1(servicesDir());
@@ -123,7 +150,7 @@ export function createPlatform(): Platform {
   const restored = platform.restore();
   appLog.info('platform', `복원: 켜짐 ${restored.enabled.length}개, 실패 ${restored.failed.length}개`);
   for (const f of restored.failed) appLog.warn('platform', `${serviceTag(f.id)} 복원 실패: ${f.reason}`);
-  return platform;
+  return { platform, trays, appTrays };
 }
 
 /** v1 렌더러가 읽는 모양으로. 단축키 열은 배정된 자리, 못 붙은 트리거는 hotkeyError */

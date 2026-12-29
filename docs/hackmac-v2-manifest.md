@@ -108,8 +108,9 @@
 | `schedule` | 정해진 때 1회 실행 | `cron`(5칸) 또는 `every`(초) 중 하나, `name` |
 | `login` | HackMac이 뜰 때 1회 실행 | `name` |
 | `event` | 플랫폼 사건에 반응 | `on`: 능력이 내는 사건 이름(예: `wake`, `network.up`). 능력 모듈이 어떤 사건을 내는지는 능력 선언이 정한다 |
+| `action` | 메뉴바 메뉴에서 항목을 누르면 1회 실행 | `name`. 누른 항목은 `$HACKMAC_ACTION`으로 받는다 |
 
-- `resident`는 앱당 하나.
+- `resident`와 `action`은 앱당 하나.
 
 #### 3.3.1 단축키 자리(slot) 배정 [결정]
 
@@ -134,7 +135,7 @@
 | 능력 | 하는 일 | v1에서 오는 것 |
 |---|---|---|
 | `popup` | 선택·입력·확인·날짜 | `hackmac-popup`, `PopupRequest` |
-| `tray` | 메뉴바에 글·아이콘·메뉴 | `trayStatus.ts` |
+| `tray` | 메뉴바에 글·아이콘·메뉴(`modules/tray/`, `electron/appTray.ts`) | 없음 |
 | `notify` | 배너 알림 | (osascript `display notification` 대체) |
 | `hotkey` | — (트리거로만 씀, 능력으로 안 부름) | `hotkeys.ts` |
 | `schedule` | — (트리거로만) | 없음 |

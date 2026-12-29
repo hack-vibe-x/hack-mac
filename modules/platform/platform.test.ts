@@ -296,4 +296,35 @@ describe('Platform', () => {
       expect((await p.setAppSecret('jiho.t', 'api-key', 'x')).ok).toBe(false);
     });
   });
+
+  describe('메뉴 동작(action)', () => {
+    const trayApp = (over: Record<string, unknown> = {}) => {
+      const dir = makePkg('tray', { triggers: [{ kind: 'action', script: 'scripts/m.sh', name: '메뉴' }], tagline: 't', usage: ['u'], capabilities: { tray: '>=1' }, ...over });
+      writeFileSync(join(dir, 'scripts', 'm.sh'), '#!/bin/zsh\nsleep 0.1\nprint -r -- "$HACKMAC_ACTION $HACKMAC_APP_TOKEN" >> "$HACKMAC_DATA_DIR/actions.txt"\n');
+      return dir;
+    };
+
+    it('고른 것을 $HACKMAC_ACTION으로 받고, 끝나기 전에 같은 것을 또 누르면 버리고, 다른 것은 함께 돈다', async () => {
+      const ended: string[] = [];
+      const p = platform({ capabilities: { tray: 1 }, capabilityEnv: (id, m) => ({ HACKMAC_APP_TOKEN: `${id}:${Object.keys(m.capabilities).join()}` }), hooks: { onActionRunEnd: (id, _t, a, r) => ended.push(`${id}:${a}:${r.success}`) } });
+      p.install(trayApp());
+      expect(await p.runAction('jiho.t', 'stop')).toBeNull(); // 꺼진 앱
+      p.enable('jiho.t');
+      const rs = await Promise.all([p.runAction('jiho.t', 'stop'), p.runAction('jiho.t', 'stop'), p.runAction('jiho.t', 'open')]);
+      expect(rs.map((r) => r?.success ?? null)).toEqual([true, null, true]);
+      expect(ended.sort()).toEqual(['jiho.t:open:true', 'jiho.t:stop:true']);
+      expect(readFileSync(join(tmp, 'apps', 'jiho.t', 'data', 'actions.txt'), 'utf8').trim().split('\n').sort()).toEqual(['open jiho.t:tray', 'stop jiho.t:tray']);
+      expect((await p.runAction('jiho.t', 'stop'))!.success).toBe(true); // 끝났으면 다시 된다
+    });
+
+    it('켜고 끌 때 알려 메뉴바 항목을 붙이고 뗄 수 있게 한다', async () => {
+      const seen: string[] = [];
+      const p = platform({ capabilities: { tray: 1 }, hooks: { onAppEnabled: (id, m) => seen.push(`on:${id}:${m.name}`), onAppDisabled: (id) => seen.push(`off:${id}`) } });
+      p.install(trayApp());
+      p.enable('jiho.t');
+      await p.disable('jiho.t');
+      await p.disable('jiho.t');
+      expect(seen).toEqual(['on:jiho.t:t', 'off:jiho.t']);
+    });
+  });
 });

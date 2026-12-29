@@ -198,4 +198,42 @@ describe('runGate', () => {
       expect((await baselineOf()).ok).toBe(true);
     });
   });
+
+  describe('메뉴바', () => {
+    const trayApp = (over: Record<string, unknown> = {}) => {
+      write('manifest.json', JSON.stringify(manifest({
+        capabilities: { tray: '>=1' }, settings: [], tagline: '메뉴바에서 본다', usage: ['아이콘을 누른다'],
+        triggers: [{ kind: 'schedule', script: 'scripts/show.sh', name: '갱신', every: 60 }, { kind: 'action', script: 'scripts/act.sh', name: '메뉴' }], ...over,
+      })));
+      write('scripts/show.sh', '#!/bin/zsh\necho "판단: 3개"\n"$HACKMAC_TRAY" set --title "3" --submenu "서버" --item stop-1 "종료" --end\n');
+      write('scripts/act.sh', '#!/bin/zsh\necho "판단: $HACKMAC_ACTION"\n"$HACKMAC_TRAY" clear\n');
+      write('checks/R1-show.sh', '#!/bin/zsh\nzsh "$HACKMAC_APP_DIR/scripts/show.sh" || exit 1\n[[ "$(cat "$HACKMAC_DATA_DIR/tray-stub.txt")" == $\'title=3\\nsubmenu 서버\\nitem stop-1 종료\\nend\' ]]\n');
+    };
+    const o = () => opts({ capabilities: { popup: 1, tray: 1 }, requirements: [{ id: 'R1', manual: false }] });
+    const trayProblems = async () => (await runGate(pkg, o())).checks.find((c) => c.id === 'tray')!.problems;
+
+    it('메뉴바 앱은 가짜 메뉴바로 시험하고 통과한다', async () => {
+      trayApp();
+      const r = await runGate(pkg, o());
+      expect(failed(r), formatReport(r)).toEqual([]);
+    });
+
+    it('가짜도 진짜처럼 잘못된 인자를 거절한다', async () => {
+      trayApp();
+      write('scripts/show.sh', '#!/bin/zsh\necho x\n"$HACKMAC_TRAY" set --submenu "안 닫음" --item a "b"\n');
+      expect(failed(await runGate(pkg, o()))).toEqual(['checks']);
+    });
+
+    it('선언·action·$HACKMAC_ACTION이 빠지면 걸린다', async () => {
+      trayApp({ capabilities: {} });
+      expect(await trayProblems()).toEqual([expect.stringContaining('capabilities에 "tray"')]);
+      trayApp({ triggers: [{ kind: 'schedule', script: 'scripts/show.sh', name: '갱신', every: 60 }] });
+      expect(await trayProblems()).toEqual([expect.stringContaining('action 트리거가 없음')]);
+      trayApp();
+      write('scripts/act.sh', '#!/bin/zsh\necho x\n');
+      expect(await trayProblems()).toEqual([expect.stringContaining('$HACKMAC_ACTION')]);
+      write('scripts/show.sh', '#!/bin/zsh\necho x\n');
+      expect((await trayProblems())[0]).toContain('빈 아이콘만');
+    });
+  });
 });

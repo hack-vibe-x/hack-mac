@@ -9,6 +9,7 @@
  *   portability  내 홈 절대경로·외부 도구(brew·npm·python…)·sudo 없음
  *   declared     스크립트가 자동화하는 앱과 접속하는 주소가 선언(permissions)에 있다
  *   popup        osascript 다이얼로그(display dialog / choose from list)를 직접 그리지 않는다
+ *   tray         메뉴바를 쓰면 능력을 선언했고, 누를 수 있는 메뉴가 있으면 action 트리거가 있다
  *   baseline     서비스 기준 중 코드가 볼 수 있는 것(docs/service-baseline.md): S2 선언한 설정을 스크립트가 읽고 읽는 설정은 선언돼 있다,
  *                S5 외부 접속·자동화가 있으면 실패 경로 시험(checks/E*-*.sh)이 있다, S7 스크립트마다 기록 줄(echo·log)이 있다
  *   syntax       zsh -n
@@ -19,7 +20,7 @@
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { missingCapabilities, type AppManifest } from '../../shared/manifest.ts';
 import { readPackage } from '../store/store.ts';
 
@@ -48,6 +49,12 @@ export interface GateOptions {
   checkTimeoutMs?: number;
   maxBytes?: number;
 }
+
+/** 시험을 돌릴 때 능력 명령 자리에 넣는 가짜들. 메뉴바 가짜는 팝업 가짜와 같은 폴더에 있다(resources/bin) */
+export const stubEnv = (popupStub: string): Record<string, string> => ({
+  HACKMAC_POPUP: popupStub,
+  HACKMAC_TRAY: join(dirname(popupStub), 'hackmac-tray-stub'),
+});
 
 const MAX_BYTES = 5 * 1024 * 1024;
 /** 사용자 맥에 있다고 믿을 수 없는 도구(9.3 규칙 4). 명령 자리에 올 때만 잡는다 */
@@ -159,6 +166,19 @@ export async function runGate(pkgDir: string, o: GateOptions): Promise<GateRepor
   add('declared', '선언한 권한', [...new Set(declared)]);
   add('popup', '팝업 규칙', popup);
 
+  // 메뉴바: 선언이 빠지면 켰을 때 명령이 거절되고, action이 없으면 메뉴를 눌러도 아무 일이 없다
+  if (m) {
+    const tray: string[] = [];
+    const code = scripts.filter((f) => f.startsWith('scripts/')).map((f) => { try { return codeLines(readFileSync(join(pkgDir, f), 'utf8')).map((x) => x.line).join('\n'); } catch { return ''; } }).join('\n');
+    const uses = /\$\{?HACKMAC_TRAY\b/.test(code);
+    const hasAction = m.triggers.some((t) => t.kind === 'action');
+    if (uses && !m.capabilities.tray) tray.push('$HACKMAC_TRAY를 쓰지만 capabilities에 "tray": ">=1"이 없음');
+    if (!uses && m.capabilities.tray) tray.push('capabilities에 tray가 있지만 $HACKMAC_TRAY를 부르는 스크립트가 없음 → 메뉴바에 빈 아이콘만 남는다');
+    if (uses && /(^|\s)--item\s/.test(code) && !hasAction) tray.push('메뉴에 --item이 있지만 action 트리거가 없음 → 눌러도 아무 일이 일어나지 않는다');
+    if (hasAction && !/\$\{?HACKMAC_ACTION\b/.test(code)) tray.push('action 트리거가 있지만 $HACKMAC_ACTION을 읽는 스크립트가 없음 → 무엇을 눌렀는지 모른다');
+    add('tray', '메뉴바', tray);
+  }
+
   // 서비스 기준(코드가 볼 수 있는 것)
   const baseline: string[] = [];
   if (m) {
@@ -219,7 +239,7 @@ export async function runGate(pkgDir: string, o: GateOptions): Promise<GateRepor
         TMPDIR: join(sandbox, 'tmp'),
         HACKMAC_APP_DIR: appDir,
         HACKMAC_DATA_DIR: dataDir,
-        HACKMAC_POPUP: o.popupStub,
+        ...stubEnv(o.popupStub),
         HACKMAC_CHECK: '1',
         ...settingsEnv,
       };

@@ -137,6 +137,13 @@ describe('parseManifest', () => {
     );
   });
 
+  it('action 트리거: 앱당 하나, 이름 필수', () => {
+    const a = { kind: 'action', script: 'scripts/a.sh', name: '메뉴' };
+    expect(parseManifest({ ...good(), triggers: [a] }).ok).toBe(true);
+    expect(errorsOf({ ...good(), triggers: [a, a] }).join()).toContain('action은 앱당 하나');
+    expect(errorsOf({ ...good(), triggers: [{ ...a, name: '' }] })).toContain('triggers[0].name: 필수');
+  });
+
   it('여러 결함을 한 번에 모아 준다', () => {
     const errs = errorsOf({ ...good(), id: 'bad', version: 'x', name: '' });
     expect(errs.length).toBeGreaterThanOrEqual(3);

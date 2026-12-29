@@ -23,6 +23,7 @@ export function BundlePreviewDialog({ preview: p, busy, onInstall, onCancel }: P
     ...(p.triggers.hotkeys ? [`단축키 ${p.triggers.hotkeys}개`] : []),
     ...(p.triggers.resident ? ['켜져 있는 동안 계속 실행'] : []),
     ...(p.triggers.schedules ? [`정해진 시각에 실행 ${p.triggers.schedules}개`] : []),
+    ...(p.menubar ? ['메뉴바에 항목을 띄워요'] : []),
     ...(p.triggers.login ? ['HackMac이 켜질 때 실행'] : []),
   ];
 

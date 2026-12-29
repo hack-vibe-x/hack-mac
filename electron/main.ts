@@ -151,7 +151,10 @@ app.whenReady().then(() => {
   }
 
   // 보관소·설정·원장을 먼저 세워야 테마(설정)와 단축키 복원이 가능하다.
-  platform = createPlatform();
+  const host = createPlatform({ openMain: createMainWindow });
+  platform = host.platform;
+  // 메뉴바는 Playwright가 못 본다. E2E에서만 실제 Tray의 글자와 메뉴를 꺼내 볼 수 있게 한다(e2e/tray.spec.ts)
+  if (E2E_QUIET) Object.assign(globalThis, { __hackmacAppTrays: host.appTrays });
   const started = startStudio(platform);
   studio = started;
   maintain = startMaintain(platform, started.services);
@@ -228,7 +231,7 @@ app.whenReady().then(() => {
     appLog.error('main', `NSAppSleepDisabled 쓰기 실패: ${describeError(err)}`);
   }
 
-  startPopupServer();
+  startPopupServer(host.trays);
   initAutoUpdate();
   buildAppMenu();
   // 로그인 때 자동으로 뜬 실행(launchd `--role=resident`, 또는 옛 로그인 항목)은
