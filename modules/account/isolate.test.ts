@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { codesignVerify, isolatedEnv, moveClaudeProjects, trustedBin } from './isolate.ts';
+import { codesignVerify, dropOldBins, isolatedEnv, moveClaudeProjects, trustedBin } from './isolate.ts';
 
 let d: string;
 beforeEach(() => { d = realpathSync(mkdtempSync(join(tmpdir(), 'hackmac-iso-'))); });
@@ -10,42 +10,47 @@ afterEach(() => rmSync(d, { recursive: true, force: true }));
 const put = (p: string, text = 'x') => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), text, { mode: 0o755 }); return join(d, p); };
 
 describe('trustedBin', () => {
-  it('claude: 링크를 따라가 .app을 통째로 복제하고 복제본을 확인해 돌려준다', () => {
+  it('claude: 링크를 따라가 .app을 통째로 복제하고 복제본을 확인해 돌려준다', async () => {
     put('v/claude.app/Contents/MacOS/claude', 'real');
     put('v/claude.app/Contents/Info.plist');
     mkdirSync(join(d, 'bin'));
     symlinkSync(join(d, 'v/claude.app/Contents/MacOS/claude'), join(d, 'bin/claude'));
     const seen: string[][] = [];
-    const out = trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), (p, t) => { seen.push([p, t]); });
+    const out = await trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), async (p, t) => { seen.push([p, t]); });
     expect(readFileSync(out, 'utf8')).toBe('real');
     expect(out.startsWith(join(d, 'store/claude/'))).toBe(true);
     expect(seen).toHaveLength(1);
     expect(seen[0][0]).toMatch(/store\/claude\/\..*\/claude\.app$/); // 원본이 아니라 복제본을 확인한다
     expect(seen[0][1]).toBe('Q6L2SF6YDW');
     // 같은 것은 다시 확인하지 않고, 원본이 바뀌면 새로 확인한다
-    expect(trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), () => { throw new Error('다시 부르면 안 됨'); })).toBe(out);
+    expect(await trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), async () => { throw new Error('다시 부르면 안 됨'); })).toBe(out);
     writeFileSync(join(d, 'v/claude.app/Contents/MacOS/claude'), 'evil');
-    expect(() => trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), () => { throw new Error('서명 다름'); })).toThrow('서명 다름');
+    await expect(trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), async () => { throw new Error('서명 다름'); })).rejects.toThrow('서명 다름');
     expect(readdirSync(join(d, 'store/claude'))).toHaveLength(1); // 실패한 복제본은 남지 않는다
+    // 새 버전이 확인돼도 옛것은 바로 지우지 않는다(하던 대화가 쓰는 중). 정리는 따로 부른다
+    const next = await trustedBin('claude', join(d, 'bin/claude'), join(d, 'store'), async () => {});
+    expect([existsSync(out), next === out]).toEqual([true, false]);
+    dropOldBins('claude', join(d, 'store'), next);
+    expect([existsSync(out), existsSync(next)]).toEqual([false, true]);
   });
 
-  it('codex: npm의 node 스크립트 대신 그 안의 실행 파일과 옆 도구를 쓰고, 실행 파일마다 확인한다', () => {
+  it('codex: npm의 node 스크립트 대신 그 안의 실행 파일과 옆 도구를 쓰고, 실행 파일마다 확인한다', async () => {
     const pkg = `npm/codex/node_modules/@openai/codex-darwin-${process.arch}/vendor/t`;
     put('npm/codex/bin/codex.js', '#!/usr/bin/env node');
     put(`${pkg}/bin/codex`, 'native'); put(`${pkg}/codex-package.json`, '{}'); put(`${pkg}/codex-resources/voice/x`);
     writeFileSync(put(`${pkg}/codex-path/rg`), Buffer.from('cffaedfe00', 'hex'));
     const seen: string[] = [];
-    const out = trustedBin('codex', join(d, 'npm/codex/bin/codex.js'), join(d, 'store'), (p) => { seen.push(p.split('/').at(-1)!); });
+    const out = await trustedBin('codex', join(d, 'npm/codex/bin/codex.js'), join(d, 'store'), async (p) => { seen.push(p.split('/').at(-1)!); });
     expect(readFileSync(out, 'utf8')).toBe('native');
     expect(seen.sort()).toEqual(['codex', 'rg']);
     expect(existsSync(join(out, '../../codex-resources'))).toBe(false);
   });
 
-  it('서명 없는 실행 파일은 진짜 확인에서 거절된다', () => {
+  it('서명 없는 실행 파일은 진짜 확인에서 거절된다', async () => {
     const bin = put('claude', '#!/bin/sh\necho hi');
-    expect(() => trustedBin('claude', bin, join(d, 'store'))).toThrow();
+    await expect(trustedBin('claude', bin, join(d, 'store'))).rejects.toThrow();
     // Apple 서명이어도 그 회사가 아니면 거절
-    expect(() => codesignVerify('/bin/ls', 'Q6L2SF6YDW')).toThrow();
+    await expect(codesignVerify('/bin/ls', 'Q6L2SF6YDW')).rejects.toThrow();
   });
 });
 

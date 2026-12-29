@@ -31,7 +31,7 @@ import { readPackage } from '../modules/store/store';
 import { ThreadStore, type ThreadMeta } from '../modules/thread/thread';
 import { CAPABILITIES } from './platformHost';
 import type { AccountsView, AccountView, RecipeView, ThreadView, VendorView } from '../shared/studio';
-import { binFor, bringSession, cliDirs, envOf, installHome, sessionDirOf } from './engines';
+import { binFor, bringSession, cliDirs, envOf, findBin, installHome, sessionDirOf } from './engines';
 import { appLog, describeError } from './log';
 import { agentDocs, buildWrapperPath, macStubPath, nativeCliPath, popupStubPath, trayStubPath } from './paths';
 
@@ -91,12 +91,13 @@ export function startStudio(platform: Platform): StudioHandle {
     spawn,
     home: installHome(),
     binDirs: cliDirs,
-    find: binFor,
+    find: findBin,
     scripts: Object.fromEntries(VENDORS.flatMap((v) => (process.env[`HACKMAC_INSTALL_SCRIPT_${v.toUpperCase()}`] ? [[v, process.env[`HACKMAC_INSTALL_SCRIPT_${v.toUpperCase()}`]!]] : []))),
     log: (v, text) => accountsLog(`install-${v}`, text),
   });
 
   const detect = async (): Promise<Map<string, VendorView>> => {
+    await Promise.all(VENDORS.map(findBin));
     const entries = await Promise.all(
       accounts.list().map(async (a) => {
         try {

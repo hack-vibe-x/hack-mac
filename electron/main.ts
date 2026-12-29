@@ -78,7 +78,7 @@ function createMainWindow() {
     mainWindow.focus();
     return;
   }
-  mainWindow = new BrowserWindow({
+  const win = (mainWindow = new BrowserWindow({
     width: 1040,
     height: 700,
     minWidth: 760,
@@ -101,7 +101,8 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
-  });
+  }));
+  win.once('ready-to-show', () => showInDock(true));
   if (VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(VITE_DEV_SERVER_URL);
   } else {
@@ -109,7 +110,17 @@ function createMainWindow() {
   }
   mainWindow.on('closed', () => {
     mainWindow = null;
+    showInDock(false);
   });
+}
+
+/** 창이 열려 있는 동안만 보통 앱처럼 왼쪽 위 메뉴와 Dock 아이콘을 보인다. 팝업만 뜰 때는 뒤에서 도는 앱 그대로 둔다 */
+function showInDock(on: boolean) {
+  if (E2E_QUIET) return; // 시험이 사람의 화면에서 포커스를 뺏지 않게
+  if (!on) return app.setActivationPolicy('accessory');
+  // setActivationPolicy('regular')로 켜면 그 뒤의 focus가 무시돼, 다시 연 창이 다른 앱 뒤에 남는다(2026-12-29 실측).
+  // dock.show()는 다른 앱을 거쳤다 돌아와 이 macOS 문제를 피한다
+  void app.dock?.show().then(() => app.focus({ steal: true }));
 }
 
 // A minimal custom app menu still needs Edit-role items, or ⌘C/⌘V/⌘A stop
@@ -118,18 +129,32 @@ function buildAppMenu() {
   const template: MenuItemConstructorOptions[] = [
     {
       label: app.name,
-      submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }],
+      submenu: [
+        { role: 'about', label: 'HackMac에 관하여' },
+        { type: 'separator' },
+        { role: 'hide', label: 'HackMac 가리기' },
+        { role: 'hideOthers', label: '기타 가리기' },
+        { type: 'separator' },
+        { role: 'quit', label: 'HackMac 종료 (단축키도 멈춰요)' },
+      ],
     },
     {
       label: '편집',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { role: 'undo', label: '실행 취소' },
+        { role: 'redo', label: '실행 복귀' },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
+        { role: 'cut', label: '오려두기' },
+        { role: 'copy', label: '복사하기' },
+        { role: 'paste', label: '붙여넣기' },
+        { role: 'selectAll', label: '전체 선택' },
+      ],
+    },
+    {
+      label: '윈도우',
+      submenu: [
+        { role: 'minimize', label: '최소화' },
+        { role: 'close', label: '닫기' },
       ],
     },
   ];
@@ -191,7 +216,7 @@ app.whenReady().then(() => {
     }
   });
 
-  // 메뉴바 트레이 아이콘만 쓰는 백그라운드 유틸리티라 Dock 아이콘은 안 띄운다.
+  // 뒤에서 도는 동안에는 Dock 아이콘을 안 띄운다(창이 열려 있을 때만 showInDock이 보인다).
   // 패키지 빌드는 Info.plist의 LSUIElement(build.mac.extendInfo)가 이걸
   // 대신해주지만, `npm run dev`는 electron-builder를 안 거치는 순정
   // Electron 바이너리라 여기서 직접 숨겨야 한다.

@@ -6,18 +6,22 @@
  *   홈         숨김 파일이 없는 홈을 준다. ~/.zshrc 등은 ZDOTDIR로도 막히지 않았다(claude가 직접 읽는다, 2.1.357 실측)
  *   설정       사용자 설정 폴더(~/.claude, ~/.codex)를 쓰지 않는다. 훅·MCP·플러그인·셸 스냅숏이 거기 있다. 로그인은 그대로 이어진다
  */
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { promisify } from 'node:util';
 import type { Vendor } from './cli.ts';
+
+// 수백 MB의 서명을 확인하는 데 몇 초가 걸린다. 그동안 단축키·팝업이 멈추지 않게 기다리지 않는 방식만 쓴다
+const exec = promisify(execFile);
 
 const TEAM: Record<Vendor, string> = { claude: 'Q6L2SF6YDW', codex: '2DC432GLL2' };
 
 /** 서명 확인. 복제본의 모든 바이트가 서명과 맞고, 서명한 쪽이 그 회사여야 한다 */
-export type Verify = (path: string, team: string) => void;
-export const codesignVerify: Verify = (path, team) => {
-  execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--deep', `-R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "${team}"`, path], { stdio: 'pipe', timeout: 60_000 });
+export type Verify = (path: string, team: string) => Promise<void>;
+export const codesignVerify: Verify = async (path, team) => {
+  await exec('/usr/bin/codesign', ['--verify', '--strict', '--deep', `-R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = "${team}"`, path], { timeout: 60_000 });
 };
 
 /** npm으로 깐 codex는 node 스크립트다. 그 안에 든 진짜 실행 파일을 찾는다. 못 찾으면 그대로(서명 확인에서 걸린다) */
@@ -62,7 +66,7 @@ const isMachO = (file: string): boolean => {
  * 믿을 수 있는 복제본의 실행 파일 경로. 그 회사 서명이 아니면 던진다.
  * 이미 복제해 둔 것이면 다시 확인하지 않는다(보호 폴더 안이라 바뀔 수 없다). CLI가 업데이트되면 새로 복제한다.
  */
-export const trustedBin = (vendor: Vendor, bin: string, store: string, verify: Verify = codesignVerify): string => {
+export const trustedBin = async (vendor: Vendor, bin: string, store: string, verify: Verify = codesignVerify): Promise<string> => {
   const real = nativeOf(vendor, realpathSync(bin));
   const { root, parts } = unitOf(real);
   const st = statSync(real);
@@ -77,19 +81,23 @@ export const trustedBin = (vendor: Vendor, bin: string, store: string, verify: V
   mkdirSync(join(tmp, basename(root)), { recursive: true });
   try {
     // -c: APFS 복제. 250MB도 바로 끝나고 자리를 더 쓰지 않는다
-    if (parts) for (const p of parts) { if (existsSync(join(root, p))) execFileSync('/bin/cp', ['-Rc', join(root, p), join(tmp, basename(root), p)], { stdio: 'pipe' }); }
-    else execFileSync('/bin/cp', ['-Rc', `${root}/`, join(tmp, basename(root))], { stdio: 'pipe' });
+    if (parts) for (const p of parts) { if (existsSync(join(root, p))) await exec('/bin/cp', ['-Rc', join(root, p), join(tmp, basename(root), p)]); }
+    else await exec('/bin/cp', ['-Rc', `${root}/`, join(tmp, basename(root))]);
     const files = filesIn(tmp);
-    if (parts) for (const f of files) { if (isMachO(f) || f === join(tmp, basename(root), relative(root, real))) verify(f, TEAM[vendor]); }
-    else verify(join(tmp, basename(root)), TEAM[vendor]);
+    if (parts) await Promise.all(files.filter((f) => isMachO(f) || f === join(tmp, basename(root), relative(root, real))).map((f) => verify(f, TEAM[vendor])));
+    else await verify(join(tmp, basename(root)), TEAM[vendor]);
     rmSync(dest, { recursive: true, force: true });
     renameSync(tmp, dest);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-  // 옛 버전 정리. 돌고 있는 것은 파일이 지워져도 끝까지 돈다
-  for (const d of readdirSync(dir)) if (d !== key) rmSync(join(dir, d), { recursive: true, force: true });
   return inside;
+};
+
+/** 옛 버전 정리. 하던 대화가 옆 도구(rg 등)를 그 자리에서 다시 부르므로, 엔진이 하나도 안 돌 때(뜬 직후)만 부른다 */
+export const dropOldBins = (vendor: Vendor, store: string, keep: string): void => {
+  const dir = join(store, vendor);
+  for (const d of readdirSync(dir)) if (!keep.startsWith(join(dir, d) + '/')) rmSync(join(dir, d), { recursive: true, force: true });
 };
 
 /** 엔진에 줄 홈과 설정 폴더를 만들고, 그 환경변수를 돌려준다. configDir: 추가한 계정의 설정 폴더(기본 계정이면 null) */

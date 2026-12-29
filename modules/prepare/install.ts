@@ -36,7 +36,7 @@ export interface InstallDeps {
   /** 설치 뒤 CLI를 찾을 폴더(기본 ~/.local/bin) */
   binDirs?: () => string[];
   /** 깔린 CLI 찾기(기본은 binDirs에서 이름으로). 보호 폴더를 쓰면 서명을 확인한 복제본을 준다 */
-  find?: (vendor: Vendor) => string | null;
+  find?: (vendor: Vendor) => Promise<string | null>;
   log?: (vendor: Vendor, text: string) => void;
   timeoutMs?: number;
 }
@@ -59,10 +59,10 @@ export const createInstalls = (deps: InstallDeps = { spawn: nodeSpawn, home: hom
   const log = deps.log ?? (() => {});
   const binDirs = deps.binDirs ?? (() => [join(deps.home, '.local', 'bin')]);
 
-  const verify = (vendor: Vendor, env: Record<string, string>): Promise<{ bin: string | null; version: string | null }> =>
-    new Promise((resolve) => {
-      const bin = deps.find ? deps.find(vendor) : resolveBin(vendor, binDirs());
-      if (!bin) return resolve({ bin: null, version: null });
+  const verify = async (vendor: Vendor, env: Record<string, string>): Promise<{ bin: string | null; version: string | null }> => {
+    const bin = deps.find ? await deps.find(vendor) : resolveBin(vendor, binDirs());
+    if (!bin) return { bin: null, version: null };
+    return new Promise((resolve) => {
       const c = deps.spawn(bin, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
       c.stdout?.on('data', (b: Buffer) => (out += b));
@@ -71,6 +71,7 @@ export const createInstalls = (deps: InstallDeps = { spawn: nodeSpawn, home: hom
       c.on('error', () => { clearTimeout(t); resolve({ bin, version: null }); });
       c.on('close', (code) => { clearTimeout(t); resolve({ bin, version: code === 0 ? out.replace(ANSI, '').trim().split('\n')[0] || null : null }); });
     });
+  };
 
   return {
     state: (v: Vendor): InstallView | null => jobs.get(v)?.view ?? null,

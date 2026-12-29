@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { configDirOf, type Account } from '../modules/account/accounts';
 import { accountEnv, resolveBin, searchDirs, type Vendor } from '../modules/account/cli';
-import { claudeDir, codexDir, engineHome, isolatedEnv, trustedBin } from '../modules/account/isolate';
+import { claudeDir, codexDir, dropOldBins, engineHome, isolatedEnv, trustedBin } from '../modules/account/isolate';
 import { copySession, hasSession } from '../modules/account/session';
 import { appLog, describeError } from './log';
 import { vaultPath } from './vault';
@@ -22,25 +22,48 @@ export const installHome = (): string => { const r = root(); return r ? engineHo
 export const cliDirs = (): string[] =>
   process.env.HACKMAC_CLI_DIRS ? process.env.HACKMAC_CLI_DIRS.split(path.delimiter).filter(Boolean) : [...searchDirs(), ...(root() ? [path.join(installHome(), '.local', 'bin')] : [])];
 
-/** 확인에 실패한 것(경로+수정 시각). 상태를 볼 때마다 다시 확인하느라 1초씩 멈추지 않게 */
+/** 확인에 실패한 것(경로+수정 시각). 상태를 볼 때마다 다시 확인하지 않게 */
 const refused = new Set<string>();
+/** 확인이 끝나 바로 쓸 수 있는 복제본 */
+const ready = new Map<Vendor, string>();
+const checking = new Map<Vendor, Promise<void>>();
 
-export const binFor = (v: Vendor): string | null => {
-  const r = root();
-  if (!r) return resolveBin(v, cliDirs());
+const check = async (v: Vendor, r: string): Promise<void> => {
+  const store = path.join(r, 'cli');
   for (const d of cliDirs()) {
     const bin = resolveBin(v, [d]);
     if (!bin) continue;
     const key = `${bin}|${statSync(bin).mtimeMs}`;
     if (refused.has(key)) continue;
     try {
-      return trustedBin(v, bin, path.join(r, 'cli'));
+      const out = await trustedBin(v, bin, store);
+      const first = !ready.has(v);
+      ready.set(v, out);
+      if (first) dropOldBins(v, store, out);
+      return;
     } catch (err) {
       refused.add(key);
       appLog.warn('studio', `${bin}: 만든 회사의 서명을 확인하지 못해 쓰지 않음 — ${describeError(err)}`);
     }
   }
-  return null;
+  ready.delete(v);
+};
+
+/** CLI를 찾아 확인한다. 새로 깔렸거나 업데이트됐으면 몇 초 걸리고, 아니면 바로 끝난다. HackMac은 그동안 멈추지 않는다 */
+export const findBin = async (v: Vendor): Promise<string | null> => {
+  const r = root();
+  if (r) {
+    if (!checking.has(v)) checking.set(v, check(v, r).catch((err) => appLog.warn('studio', `${v} 확인 실패: ${describeError(err)}`)).finally(() => checking.delete(v)));
+    await checking.get(v);
+  }
+  return binNow(v);
+};
+const binNow = (v: Vendor): string | null => (root() ? ready.get(v) ?? null : resolveBin(v, cliDirs()));
+
+/** 지금 바로 쓸 CLI. 그새 업데이트됐으면 뒤에서 확인하고, 끝날 때까지는 확인해 둔 것을 쓴다 */
+export const binFor = (v: Vendor): string | null => {
+  void findBin(v);
+  return binNow(v);
 };
 
 /** 그 계정으로 CLI를 부를 때 더할 환경변수 */
