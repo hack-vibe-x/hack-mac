@@ -242,3 +242,73 @@ test('date: Esc를 누르면 취소로 처리된다 (종료 코드 1)', async ()
   const result = await cliPromise;
   expect(result.status).toBe(1);
 });
+
+test.describe('select --multi', () => {
+  const multi = (...rest: string[]) => ['select', '--multi', '--title', '서버 종료', '--prompt', '어떤 서버를 종료할까요?', '--ok', '종료', '--cancel', '취소', ...rest];
+  const open = async (args: string[]) => {
+    const cli = callPopupCli(handle.userData, args);
+    const popup = await handle.app.waitForEvent('window');
+    await popup.waitForSelector('.popup-card');
+    return { cli, popup, ok: popup.locator('.popup-btn.primary'), rows: popup.locator('.popup-row.is-check') };
+  };
+
+  test('줄을 눌러도 창이 닫히지 않고, 체크한 것이 목록 순서로 한 줄에 하나씩 돌아온다', async () => {
+    const { cli, popup, ok, rows } = await open(multi('--', '쇼핑몰\x1f프론트 3000', '쇼핑몰\x1f백엔드 4000', '블로그\x1f블로그 5173'));
+    await expect(ok).toBeDisabled(); // 아무것도 안 고른 채 끝내는 건 실수다
+    await rows.nth(2).click();
+    await rows.nth(0).click();
+    await rows.nth(1).click();
+    await rows.nth(1).click(); // 다시 누르면 풀린다
+    await expect(ok).toHaveText('종료 (2)');
+    await expect(rows.nth(0)).toHaveAttribute('aria-checked', 'true');
+    await expect(rows.nth(1)).toHaveAttribute('aria-checked', 'false');
+    await expect(popup.locator('.popup-check-all')).toHaveAttribute('aria-checked', 'mixed');
+    if (process.env.HACKMAC_SHOT) await popup.screenshot({ path: process.env.HACKMAC_SHOT, omitBackground: true });
+    await ok.click();
+    expect(await cli).toEqual({ status: 0, stdout: '프론트 3000\n블로그 5173\n' });
+  });
+
+  test('키보드: 방향키와 Space로 고르고 Enter로 끝낸다', async () => {
+    const { cli, popup } = await open(multi('--', 'a', 'b', 'c'));
+    await popup.keyboard.press('ArrowDown');
+    await popup.keyboard.press('Space');
+    await popup.keyboard.press('ArrowDown');
+    await popup.keyboard.press('Space');
+    await popup.keyboard.down('Enter');
+    expect(await cli).toEqual({ status: 0, stdout: 'b\nc\n' });
+  });
+
+  test('모두 선택, 그리고 이름이 같은 줄은 --index로 구분한다', async () => {
+    const { cli, popup, ok, rows } = await open(multi('--index', '--', '서버', '서버', '서버'));
+    await popup.locator('.popup-check-all').click();
+    await expect(ok).toHaveText('종료 (3)');
+    await rows.nth(1).click();
+    await ok.click();
+    expect(await cli).toEqual({ status: 0, stdout: '1\n3\n' });
+  });
+
+  test('--default는 미리 체크되고, 전부 풀고 끝내면 빈 답이다(취소와 다르다)', async () => {
+    const { cli, ok, rows } = await open(multi('--default', 'a', '--default', 'c', '--', 'a', 'b', 'c'));
+    await expect(ok).toHaveText('종료 (2)');
+    await rows.nth(0).click();
+    await rows.nth(2).click();
+    await expect(ok).toBeEnabled();
+    await ok.click();
+    expect(await cli).toEqual({ status: 0, stdout: '' });
+  });
+
+  test('Esc는 체크한 것이 있어도 취소다', async () => {
+    const { cli, popup, rows } = await open(multi('--', 'a', 'b'));
+    await rows.nth(0).click();
+    await popup.keyboard.down('Escape');
+    expect(await cli).toEqual({ status: 1, stdout: '' });
+  });
+});
+
+test('select --index: 하나 고르기도 번호로 돌려준다', async () => {
+  const cli = callPopupCli(handle.userData, ['select', '--index', '--title', 't', '--prompt', 'p', '--ok', 'o', '--cancel', 'c', '--', '서버', '서버']);
+  const popup = await handle.app.waitForEvent('window');
+  await popup.waitForSelector('.popup-card');
+  await popup.locator('.popup-row').nth(1).click();
+  expect(await cli).toEqual({ status: 0, stdout: '2' });
+});

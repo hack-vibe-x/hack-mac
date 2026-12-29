@@ -33,7 +33,8 @@ function computeHeight(req: PopupRequest): number {
       if (item.group !== lastGroup && item.group) headerCount++;
       lastGroup = item.group;
     }
-    return 168 + rows * ROW_HEIGHT + headerCount * GROUP_HEADER_HEIGHT;
+    const allRow = req.multi && req.items.length > 1 ? ROW_HEIGHT : 0; // "모두 선택" 줄
+    return 168 + allRow + rows * ROW_HEIGHT + headerCount * GROUP_HEADER_HEIGHT;
   }
   // confirm은 한 줄짜리 확인 문구("지금 3개 진행중이에요…")부터 여러 줄짜리
   // 현황 요약(04-status.sh)까지 길이가 크게 다르다 — 줄 수만큼 늘리되 너무

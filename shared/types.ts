@@ -90,7 +90,7 @@ export interface SelectItem {
  * 요청이 오거나(그 요청이 이 창을 대신 밀어낸다) 스크립트가 끝나면
  * 프로그램적으로 닫힌다. 사용자가 직접 닫을 방법은 없다. */
 export type PopupRequest =
-  | { kind: 'select'; title: string; prompt: string; okLabel: string; cancelLabel: string; items: SelectItem[]; defaultItem: string | null }
+  | { kind: 'select'; title: string; prompt: string; okLabel: string; cancelLabel: string; items: SelectItem[]; defaultItem: string | null; /** 여러 개를 체크해서 고른다. 값은 고른 줄을 줄바꿈으로 이은 것 */ multi?: boolean; /** multi에서 미리 체크해 둘 라벨 */ defaultItems?: string[]; /** 라벨 대신 몇 번째 줄인지(1부터) 돌려준다 — 라벨이 같은 줄을 구분할 때 */ byIndex?: boolean }
   | { kind: 'prompt'; title: string; prompt: string; okLabel: string; cancelLabel: string; defaultValue: string }
   | { kind: 'confirm'; title: string; prompt: string; okLabel: string; cancelLabel: string }
   | { kind: 'date'; title: string; prompt: string; okLabel: string; cancelLabel: string; defaultValue: string; markedDates: string[] }

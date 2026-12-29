@@ -2,6 +2,8 @@
 # 검증 게이트(modules/build/gate.ts)가 앱의 시험 스크립트(checks/*.sh)를 돌릴 때 $HACKMAC_POPUP 자리에 넣는 가짜 팝업.
 # 창을 띄우지 않고 정해진 답을 바로 돌려준다. 진짜 hackmac-popup과 같은 인자·출력·종료 코드 규칙을 따른다.
 #   select  → $HACKMAC_STUB_SELECT, 없으면 첫 항목(그룹 접두 "그룹"$'\x1f' 은 뗀다)
+#     --multi면 $HACKMAC_STUB_SELECT에 라벨을 줄바꿈으로 여러 개 줄 수 있고, 없으면 --default들, 그것도 없으면 첫 항목. $HACKMAC_STUB_NONE=1이면 하나도 안 고름
+#     --index면 라벨을 찾아 번호로 바꿔 돌려준다. 목록에 없는 라벨이면 종료 2(시험이 틀린 것을 알려 준다)
 #   prompt  → $HACKMAC_STUB_PROMPT, 없으면 --default, 그것도 없으면 "test"
 #   confirm → 종료 0. $HACKMAC_STUB_CONFIRM=cancel이면 종료 1
 #   date    → --default, 없으면 오늘
@@ -10,10 +12,15 @@
 
 kind="$1"; shift
 default=""
+defaults=()
+multi=0
+index=0
 items=()
 while (( $# > 0 )); do
   case "$1" in
-    --default) default="$2"; shift 2 ;;
+    --default) default="$2"; [[ -n "$2" ]] && defaults+=("$2"); shift 2 ;;
+    --multi) multi=1; shift ;;
+    --index) index=1; shift ;;
     --title|--prompt|--ok|--cancel) shift 2 ;;
     --) shift; items=("$@"); break ;;
     *) shift ;;
@@ -24,10 +31,20 @@ echo "hackmac-popup-stub: $kind default='$default' items=${#items}" >&2
 
 case "$kind" in
   select)
-    if [[ -n "$HACKMAC_STUB_SELECT" ]]; then print -r -- "$HACKMAC_STUB_SELECT"; exit 0; fi
-    (( ${#items} == 0 )) && exit 1
-    first="${items[1]}"
-    print -r -- "${first##*$'\x1f'}"
+    (( multi )) && [[ "$HACKMAC_STUB_NONE" == "1" ]] && exit 0
+    if [[ -n "$HACKMAC_STUB_SELECT" ]]; then
+      if (( multi )); then picked=("${(@f)HACKMAC_STUB_SELECT}"); else picked=("$HACKMAC_STUB_SELECT"); fi
+    elif (( multi && ${#defaults} )); then picked=("${defaults[@]}")
+    elif (( ${#items} == 0 )); then exit 1
+    else picked=("${items[1]##*$'\x1f'}"); fi
+    if (( index )); then
+      labels=("${(@)items##*$'\x1f'}")
+      for p in "${picked[@]}"; do
+        n=${labels[(Ie)$p]}
+        (( n > 0 )) || { echo "hackmac-popup-stub: 목록에 없는 항목 '$p'" >&2; exit 2; }
+        print -r -- "$n"
+      done
+    else print -rl -- "${picked[@]}"; fi
     ;;
   prompt)
     if [[ -n "$HACKMAC_STUB_PROMPT" ]]; then print -r -- "$HACKMAC_STUB_PROMPT"

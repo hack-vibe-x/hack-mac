@@ -18,6 +18,7 @@ export function PopupApp() {
 
   if (!request) return null;
 
+  if (request.kind === 'select' && request.multi) return <MultiSelectPopup request={request} onResolve={window.hackmacPopup.resolve} />;
   if (request.kind === 'select') return <SelectPopup request={request} onResolve={window.hackmacPopup.resolve} />;
   if (request.kind === 'prompt') return <PromptPopup request={request} onResolve={window.hackmacPopup.resolve} />;
   if (request.kind === 'date') return <DatePopup request={request} onResolve={window.hackmacPopup.resolve} />;
@@ -36,7 +37,7 @@ function SelectPopup({ request, onResolve }: { request: Extract<PopupRequest, { 
   const cancel = () => onResolve({ ok: false, value: null });
   const choose = (i: number) => {
     if (request.items.length === 0) return;
-    onResolve({ ok: true, value: request.items[i].label });
+    onResolve({ ok: true, value: request.byIndex ? String(i + 1) : request.items[i].label });
   };
 
   useEffect(() => {
@@ -94,6 +95,122 @@ function SelectPopup({ request, onResolve }: { request: Extract<PopupRequest, { 
         </button>
       </div>
     </div>
+  );
+}
+
+/** 여러 개를 체크해서 고른다. 하나 고르기와 달리 줄을 눌러도 닫히지 않고, 확인 버튼이나 Enter로 끝낸다 */
+function MultiSelectPopup({ request, onResolve }: { request: Extract<PopupRequest, { kind: 'select' }>; onResolve: Resolver }) {
+  const { items } = request;
+  const initial = useMemo(() => {
+    const defaults = new Set(request.defaultItems ?? []);
+    return new Set(items.flatMap((item, i) => (defaults.has(item.label) ? [i] : [])));
+  }, [request, items]);
+  const [checked, setChecked] = useState<ReadonlySet<number>>(initial);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const activeRef = useRef<HTMLLIElement>(null);
+  const allChecked = items.length > 0 && checked.size === items.length;
+  // 미리 체크해 둔 것이 있었다면 "전부 뺌"도 답이다. 없었다면 아무것도 안 고른 채 끝내는 건 실수다
+  const canSubmit = items.length > 0 && (checked.size > 0 || initial.size > 0);
+
+  const cancel = () => onResolve({ ok: false, value: null });
+  const toggle = (i: number) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(i)) next.add(i);
+      return next;
+    });
+  const toggleAll = () => setChecked(allChecked ? new Set() : new Set(items.map((_, i) => i)));
+  const submit = () => {
+    if (!canSubmit) return;
+    // 누른 순서가 아니라 목록 순서로 돌려준다
+    const picked = [...checked].sort((a, b) => a - b);
+    onResolve({ ok: true, value: picked.map((i) => (request.byIndex ? String(i + 1) : items[i].label)).join('\n') });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') cancel();
+      else if (e.key === 'Enter') {
+        // 취소 버튼에 초점이 있을 때 Enter가 확정으로 새지 않게 버튼은 버튼대로 둔다
+        if (!(e.target instanceof HTMLButtonElement)) submit();
+      } else if (e.key === ' ') {
+        if (e.target instanceof HTMLButtonElement) return;
+        e.preventDefault();
+        if (items.length > 0 && !e.repeat) toggle(activeIndex);
+      } else if (e.key === 'a' && e.metaKey) {
+        e.preventDefault();
+        toggleAll();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        setActiveIndex((i) => Math.max(0, Math.min(i + step, items.length - 1)));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  useEffect(() => activeRef.current?.scrollIntoView({ block: 'nearest' }), [activeIndex]);
+
+  return (
+    <div className="popup-card">
+      <div className="popup-header">
+        <p className="popup-title">{request.title}</p>
+        <p className="popup-prompt">{request.prompt}</p>
+      </div>
+      {items.length === 0 ? (
+        <div className="popup-empty">고를 항목이 없어요</div>
+      ) : (
+        <>
+          {items.length > 1 && (
+            <div className="popup-row popup-check-all" role="checkbox" aria-checked={allChecked ? true : checked.size > 0 ? 'mixed' : false} onClick={toggleAll}>
+              <CheckBox state={allChecked ? 'on' : checked.size > 0 ? 'mixed' : 'off'} />
+              모두 선택
+            </div>
+          )}
+          <ul className="popup-list">
+            {items.map((item, i) => (
+              <Fragment key={i}>
+                {item.group && item.group !== items[i - 1]?.group && <li className="popup-group-header">{item.group}</li>}
+                <li
+                  ref={i === activeIndex ? activeRef : undefined}
+                  role="checkbox"
+                  aria-checked={checked.has(i)}
+                  className={`popup-row is-check ${i === activeIndex ? 'is-active' : ''}`}
+                  // mouseenter면 키보드로 스크롤될 때 커서 밑에 온 줄로 초점이 튄다
+                  onMouseMove={() => setActiveIndex(i)}
+                  onClick={() => toggle(i)}
+                >
+                  <CheckBox state={checked.has(i) ? 'on' : 'off'} />
+                  {item.label}
+                </li>
+              </Fragment>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="popup-actions">
+        <button className="popup-btn" onClick={cancel}>
+          {request.cancelLabel}
+        </button>
+        <button className="popup-btn primary" disabled={!canSubmit} onClick={submit}>
+          {request.okLabel}
+          {checked.size > 0 && ` (${checked.size})`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CheckBox({ state }: { state: 'on' | 'off' | 'mixed' }) {
+  return (
+    <span className={`popup-checkbox ${state === 'off' ? '' : 'is-on'}`} aria-hidden="true">
+      {state !== 'off' && (
+        <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d={state === 'on' ? 'M2.5 6.5 5 9l4.5-6' : 'M3 6h6'} />
+        </svg>
+      )}
+    </span>
   );
 }
 

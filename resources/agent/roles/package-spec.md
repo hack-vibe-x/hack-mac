@@ -35,7 +35,7 @@ manifest.json 예시(이 모양 그대로, 값만 바꾼다):
 
 - `id`: `my.` + 영문 소문자·숫자·하이픈. 이미 설치한 앱을 고칠 때는 id를 그대로 두고 `version`을 1 올린다.
 - 단축키 조합은 적지 않는다. 트리거에는 `key`(이름표)만 두고, 카피에는 `{hotkey:<key>}`라고 쓴다. HackMac이 자리를 배정한다. "Alt+1" 같은 조합을 카피에 쓰면 검증에서 막힌다.
-- `capabilities`에는 쓰는 능력만. 팝업을 안 쓰면 `{}`.
+- `capabilities`에는 쓰는 능력만. 팝업을 안 쓰면 `{}`. `select`에 `--multi`나 `--index`를 쓰면 `"popup": ">=2"`.
 - `permissions.automation`: 스크립트가 `tell application "X"`로 부르는 앱 이름 전부. `permissions.network`: `curl`로 접속하는 주소(호스트) 전부(`*.example.com` 가능).
 - `settings`: 사용자마다 다를 수 있는 값은 전부 여기(시각·횟수·이름·주소·분량·켜기 끄기). 앱 상세의 설정 화면에 그대로 입력칸이 된다. 종류: string · number · boolean · choice(options 필수) · list(문자열 목록, 스크립트에는 JSON 배열 문자열) · time("HH:MM"). 스크립트는 `$HACKMAC_SETTING_<KEY 대문자, -는 _>`로 받는다. 기본값은 바로 써도 되는 값으로. 선언만 하고 안 읽는 설정, 읽는데 선언 안 한 설정은 검증에서 막힌다.
 - `secrets`: API 키 등, `$HACKMAC_SECRET_<KEY>`. 사용자가 설정 화면에서 넣고 암호화돼 보관된다. 채팅에 적게 하지 않는다.
@@ -57,7 +57,7 @@ manifest.json 예시(이 모양 그대로, 값만 바꾼다):
 
 - 요구사항마다 `checks/R<번호>-<이름>.sh` 하나 이상. 성공이면 종료 0.
 - 인터넷 접속이나 다른 앱 자동화가 있는 앱은 실패 경로 시험 `checks/E<번호>-<이름>.sh`가 하나 이상 있어야 한다(접속 실패·빈 결과·필수 설정이 빔).
-- 검증 게이트는 시험을 **빈 가짜 홈**, **PATH=/usr/bin:/bin:/usr/sbin:/sbin**, `HACKMAC_CHECK=1`로 돌린다. `$HACKMAC_POPUP`은 창을 띄우지 않는 가짜다: select는 첫 항목(또는 `HACKMAC_STUB_SELECT`), prompt는 기본값(또는 `HACKMAC_STUB_PROMPT`), confirm은 확인(`HACKMAC_STUB_CONFIRM=cancel`이면 취소), `HACKMAC_STUB_CANCEL=1`이면 무엇이든 취소.
+- 검증 게이트는 시험을 **빈 가짜 홈**, **PATH=/usr/bin:/bin:/usr/sbin:/sbin**, `HACKMAC_CHECK=1`로 돌린다. `$HACKMAC_POPUP`은 창을 띄우지 않는 가짜다: select는 첫 항목(또는 `HACKMAC_STUB_SELECT`. `--multi`면 라벨을 줄바꿈으로 여러 개 주고, 없으면 `--default`들, 하나도 안 고르는 경우는 `HACKMAC_STUB_NONE=1`. `--index`여도 라벨로 주면 번호로 바꿔 준다), prompt는 기본값(또는 `HACKMAC_STUB_PROMPT`), confirm은 확인(`HACKMAC_STUB_CONFIRM=cancel`이면 취소), `HACKMAC_STUB_CANCEL=1`이면 무엇이든 취소.
 - **시험은 실제 앱(캘린더·미리알림 등)을 건드리지 않는다**(시험 스크립트에 osascript 금지 — 사용자 데이터를 지키려는 것). 그래서 앱 스크립트를 "데이터 가져오기(osascript)"와 "판단·가공(순수 zsh)"으로 나누고, 판단·가공 부분을 시험한다. 앱 스크립트는 `$HACKMAC_CHECK`가 1이면 실제 앱 대신 가짜 입력 파일(`$HACKMAC_DATA_DIR`에 시험이 만들어 둔 것)을 읽게 하는 식으로 짠다.
 - `$HACKMAC_TRAY`도 가짜다. 지금 메뉴바에 보일 내용을 `$HACKMAC_DATA_DIR/tray-stub.txt`에 한 줄씩 남긴다(`title=3`, `item stop-1 종료`, `submenu 서버`, `end`, `info …`, `separator`). 시험은 이 파일의 값을 본다. 메뉴를 누른 것은 `HACKMAC_ACTION=stop-1 zsh "$HACKMAC_APP_DIR/scripts/action.sh"`로 흉내 낸다.
 - 자동으로 확인할 수 없는 요구사항(실제 알림이 뜨는지, 특정 시각에 도는지)은 `req … --manual "이유"`로 표시한다. 그래도 그 요구사항의 판단 부분은 시험한다.

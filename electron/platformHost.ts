@@ -21,7 +21,7 @@ import { popupClientJsPath, popupSocketPath, popupWrapperPath, servicesDir, tray
 import { hideRunningStatus, showRunningStatus } from './popupWindow';
 
 /** 이 HackMac이 가진 능력과 버전. 앱의 `capabilities: { popup: ">=1" }`가 여기와 맞춰진다 */
-export const CAPABILITIES: Record<string, number> = { popup: 1, tray: 1 };
+export const CAPABILITIES: Record<string, number> = { popup: 2, tray: 1 };
 
 const SETTINGS_FILE = 'settings.json';
 

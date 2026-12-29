@@ -164,6 +164,17 @@ export async function runGate(pkgDir: string, o: GateOptions): Promise<GateRepor
   }
   add('portability', '다른 맥에서도 도는가', port);
   add('declared', '선언한 권한', [...new Set(declared)]);
+  // --multi·--index는 popup 2부터. 낮게 선언하면 옛 HackMac에 설치된 뒤에야 실패한다
+  if (m) {
+    const range = Number(/^>=(\d+)$/.exec(m.capabilities.popup ?? '')?.[1] ?? 0);
+    for (const f of scripts.filter((x) => x.startsWith('scripts/'))) {
+      let lines: { n: number; line: string }[];
+      try { lines = codeLines(readFileSync(join(pkgDir, f), 'utf8')); } catch { continue; }
+      if (range >= 2 || !lines.some(({ line }) => /\$\{?HACKMAC_POPUP\b/.test(line))) continue;
+      const hit = lines.find(({ line }) => /(^|\s)--(multi|index)(\s|$)/.test(line));
+      if (hit) popup.push(`${f}:${hit.n}: --multi·--index를 쓰려면 capabilities에 "popup": ">=2"`);
+    }
+  }
   add('popup', '팝업 규칙', popup);
 
   // 메뉴바: 선언이 빠지면 켰을 때 명령이 거절되고, action이 없으면 메뉴를 눌러도 아무 일이 없다

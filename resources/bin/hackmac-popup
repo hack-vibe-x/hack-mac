@@ -8,6 +8,9 @@
 #     (item을 "그룹"$'\x1f'"라벨" 형태로 넘기면 같은 그룹끼리 구간 헤더로
 #     묶여 보인다 — 예: "업무"$'\x1f'"할일1". \x1f 없이 넘기면 기존처럼 민짜
 #     라벨로 취급된다. 선택/기본값 비교와 돌려주는 값은 항상 라벨 쪽이다.)
+#     --multi    여러 개를 체크해서 고른다. 고른 것이 한 줄에 하나씩 나온다. --default를 여러 번 주면 미리 체크된다.
+#                미리 체크한 것이 있을 때만 하나도 안 고르고 끝낼 수 있다(출력 없음, 종료 코드 0).
+#     --index    라벨 대신 몇 번째 항목인지(1부터)를 돌려준다. 라벨이 같은 항목이 있을 때 쓴다.
 #   "$HACKMAC_POPUP" prompt  --title T --prompt P --ok O --cancel C [--default D]
 #   "$HACKMAC_POPUP" confirm --title T --prompt P --ok O --cancel C
 #   "$HACKMAC_POPUP" date    --title T --prompt P --ok O --cancel C [--default YYYY-MM-DD] [-- YYYY-MM-DD ...]

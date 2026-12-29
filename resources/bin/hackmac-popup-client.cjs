@@ -22,6 +22,8 @@ function parseArgs(argv) {
   }
 
   const flags = { title: '', prompt: '', ok: '', cancel: '', default: '' };
+  const switches = { multi: false, index: false }; // 값이 없는 옵션(select 전용)
+  const defaults = [];
   const items = [];
   let i = 1;
   while (i < argv.length) {
@@ -31,12 +33,20 @@ function parseArgs(argv) {
       break;
     }
     const key = arg.replace(/^--/, '');
+    if (kind === 'select' && key in switches) {
+      switches[key] = true;
+      i += 1;
+      continue;
+    }
     if (!(key in flags)) fail(`알 수 없는 옵션: ${arg}`);
     flags[key] = argv[i + 1] ?? '';
+    if (key === 'default' && flags.default) defaults.push(flags.default);
     i += 2;
   }
 
   if (kind === 'select') {
+    // 여러 개는 한 줄에 하나씩 돌려주므로 라벨 안의 줄바꿈은 두 개를 고른 것처럼 읽힌다
+    if (switches.multi && !switches.index && items.some((x) => x.includes('\n'))) fail('--multi에서 항목에 줄바꿈을 넣으려면 --index를 함께 쓴다');
     // 항목 하나가 "그룹\x1f라벨"이면(구간 헤더로 묶어 보여줄 그룹) 앞부분을
     // group으로, 나머지를 label로 쪼갠다 — \x1f(ASCII Unit Separator)는 사람이
     // 실수로 타이핑할 일이 없는 문자라 구분자로 쓴다. 그룹 표시 없이 쓰던
@@ -54,6 +64,9 @@ function parseArgs(argv) {
         return { group: raw.slice(0, sepIndex), label: raw.slice(sepIndex + 1) };
       }),
       defaultItem: flags.default || null,
+      multi: switches.multi,
+      defaultItems: switches.multi ? defaults : [],
+      byIndex: switches.index,
     };
   }
   if (kind === 'prompt') {
@@ -118,7 +131,8 @@ function main() {
     if (!response.ok) {
       process.exit(1); // 취소 — AppleScript의 -128(사용자 취소)과 같은 의미
     }
-    process.stdout.write(response.value ?? '');
+    // 여러 개는 끝에도 줄바꿈을 붙인다. 없으면 `while read`가 마지막 것을 빠뜨린다
+    process.stdout.write(request.multi && response.value ? `${response.value}\n` : (response.value ?? ''));
     process.exit(0);
   });
 }

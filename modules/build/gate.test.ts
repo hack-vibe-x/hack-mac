@@ -236,4 +236,31 @@ describe('runGate', () => {
       expect((await trayProblems())[0]).toContain('빈 아이콘만');
     });
   });
+
+  describe('여러 개 고르기(popup 2)', () => {
+    const multiApp = (cap: string) => {
+      write('manifest.json', JSON.stringify(manifest({ capabilities: { popup: cap }, settings: [] })));
+      write('scripts/hi.sh', '#!/bin/zsh\npicked=$("$HACKMAC_POPUP" select --multi --index --title t --prompt p --ok o --cancel c --default b -- $\'묶음\\x1fa\' b c) || exit 0\necho "판단: $picked"\nprint -r -- "$picked" > "$HACKMAC_DATA_DIR/p.txt"\n');
+      const run = (env: string, want: string) => `${env} zsh "$HACKMAC_APP_DIR/scripts/hi.sh" || exit 1\n[[ "$(cat "$HACKMAC_DATA_DIR/p.txt")" == ${want} ]] || { echo "${want} 아님"; exit 1; }\n`;
+      write('checks/R1-pick.sh', `#!/bin/zsh\n${run('', '"2"')}${run("HACKMAC_STUB_SELECT=$'a\\nc'", "$'1\\n3'")}${run('HACKMAC_STUB_NONE=1', '""')}`);
+    };
+    const o = () => opts({ capabilities: { popup: 2 }, requirements: [{ id: 'R1', manual: false }] });
+
+    it('가짜 팝업이 미리 체크·여러 개·하나도 안 고름을 흉내 낸다', async () => {
+      multiApp('>=2');
+      const r = await runGate(pkg, o());
+      expect(failed(r), formatReport(r)).toEqual([]);
+    });
+
+    it('popup을 1로 선언하고 --multi를 쓰면 걸린다', async () => {
+      multiApp('>=1');
+      expect(failed(await runGate(pkg, o()))).toEqual(['popup']);
+    });
+
+    it('시험이 목록에 없는 것을 고르면 조용히 넘어가지 않는다', async () => {
+      multiApp('>=2');
+      write('checks/R1-pick.sh', '#!/bin/zsh\nHACKMAC_STUB_SELECT=없음 zsh "$HACKMAC_APP_DIR/scripts/hi.sh" >/dev/null\n[[ -e "$HACKMAC_DATA_DIR/p.txt" ]]\n');
+      expect(failed(await runGate(pkg, o()))).toEqual(['checks']);
+    });
+  });
 });

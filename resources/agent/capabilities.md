@@ -18,7 +18,7 @@ HackMac 앱은 **이 목록에 있는 것과 macOS 기본 도구만** 쓴다. �
 
 | 능력 | 버전 | 쓰는 법 |
 |---|---|---|
-| `popup` | 1 | `"$HACKMAC_POPUP" select\|prompt\|confirm\|date ...` — HackMac 디자인의 선택·입력·확인·날짜 창. 값은 표준 출력, 취소는 종료 코드 1 |
+| `popup` | 2 | `"$HACKMAC_POPUP" select\|prompt\|confirm\|date ...` — HackMac 디자인의 선택·입력·확인·날짜 창. 값은 표준 출력, 취소는 종료 코드 1 |
 | `tray` | 1 | `"$HACKMAC_TRAY" set ...` — 메뉴바에 이 앱의 아이콘·짧은 글자를 늘 띄우고, 누르면 메뉴가 열린다. 앱당 하나 |
 
 `popup` 사용법:
@@ -29,6 +29,18 @@ HackMac 앱은 **이 목록에 있는 것과 macOS 기본 도구만** 쓴다. �
 "$HACKMAC_POPUP" confirm --title T --prompt P --ok O --cancel C      (취소 버튼 없이 알리기만: --cancel "")
 "$HACKMAC_POPUP" date    --title T --prompt P --ok O --cancel C [--default YYYY-MM-DD] [-- 점찍을날짜 ...]
 ```
+
+`select`에 더 줄 수 있는 것(`capabilities`에 `"popup": ">=2"`):
+
+- `--multi`: 여러 개를 체크해서 고른다. 고른 것이 목록 순서로 한 줄에 하나씩 나온다. `--default`를 여러 번 주면 미리 체크된다. 미리 체크한 것이 있으면 전부 풀고 끝낼 수 있고, 그때는 출력 없이 종료 코드 0이다(취소는 1).
+- `--index`: 라벨 대신 몇 번째 항목인지(1부터)를 준다. 이름이 같은 항목이 있을 수 있으면 꼭 쓴다. zsh 배열도 1부터라 `${ids[$n]}`로 바로 찾는다.
+
+```
+picked=$("$HACKMAC_POPUP" select --multi --index --title "서버 종료" --prompt "어떤 서버를 종료할까요?" --ok 종료 --cancel 취소 -- "${labels[@]}") || exit 0
+for n in ${(f)picked}; do echo "종료: ${ids[$n]}"; done
+```
+
+줄마다 버튼을 넣는 것은 못 한다. 여러 개를 고른 뒤 할 일을 `select`로 한 번 더 묻거나, 줄마다 할 일이 필요하면 `tray`의 하위 메뉴를 쓴다.
 
 `tray` 사용법:
 
@@ -71,6 +83,5 @@ HackMac 앱은 **이 목록에 있는 것과 macOS 기본 도구만** 쓴다. �
 ## 아직 없는 것(지금은 만들 수 없다)
 
 - 화면 위에 떠 있는 사용자 정의 창·위젯(팝업 4종과 메뉴바 메뉴 말고는 없음)
-- 한 번에 여러 개를 체크해서 고르는 창
 - 마우스 클릭 흉내, 다른 앱 화면 읽기
 - 이미지 인식·OCR, PDF 내용 읽기, 앱 실행 중의 AI 호출

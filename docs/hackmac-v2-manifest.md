@@ -134,7 +134,7 @@
 
 | 능력 | 하는 일 | v1에서 오는 것 |
 |---|---|---|
-| `popup` | 선택·입력·확인·날짜 | `hackmac-popup`, `PopupRequest` |
+| `popup` | 선택(2부터 여러 개·번호로 받기)·입력·확인·날짜 | `hackmac-popup`, `PopupRequest` |
 | `tray` | 메뉴바에 글·아이콘·메뉴(`modules/tray/`, `electron/appTray.ts`) | 없음 |
 | `notify` | 배너 알림 | (osascript `display notification` 대체) |
 | `hotkey` | — (트리거로만 씀, 능력으로 안 부름) | `hotkeys.ts` |
