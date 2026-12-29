@@ -135,7 +135,9 @@ function buildAppMenu() {
         { role: 'hide', label: 'HackMac 가리기' },
         { role: 'hideOthers', label: '기타 가리기' },
         { type: 'separator' },
-        { role: 'quit', label: 'HackMac 종료 (단축키도 멈춰요)' },
+        // ⌘Q는 창만 닫는다: 습관처럼 눌렀다가 단축키까지 멈추지 않게. 완전히 끄는 것은 이 아래와 메뉴바 아이콘, 로그아웃 때의 macOS다
+        { label: '창 닫기', accelerator: 'Cmd+Q', click: () => BrowserWindow.getFocusedWindow()?.close() },
+        { label: 'HackMac 완전히 종료 (단축키도 멈춰요)', click: () => app.quit() },
       ],
     },
     {
@@ -176,7 +178,7 @@ function drawTray(controlling: string | null) {
       ...(controlling ? [{ label: '조작 멈추기 (⌃⌥⎋)', click: () => macHost?.stop() }, { type: 'separator' as const }] : []),
       { label: 'HackMac 열기', click: () => createMainWindow() },
       { type: 'separator' },
-      { label: '종료', role: 'quit' },
+      { label: '완전히 종료 (단축키도 멈춰요)', click: () => app.quit() }, // role: 'quit'은 ⌘Q를 함께 적는다
     ]),
   );
 }
